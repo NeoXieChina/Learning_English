@@ -74,60 +74,74 @@ class _PlayerPageState extends State<PlayerPage> {
   @override
   Widget build(BuildContext context) {
     final w = _index < _words.length ? _words[_index] : null;
-    Widget body = LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        child: ConstrainedBox(
-          // 内容少时仍垂直居中；内容多时可滚动，避免 RenderFlex 溢出
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
-          child: IntrinsicHeight(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  w?.term ?? '暂无词库',
-                  style: const TextStyle(
-                    fontSize: 64,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
+    Widget body = Column(
+      children: [
+        // 单词与释义：占满剩余空间，超长时可上下滚动
+        Expanded(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  // 占满整行宽度再居中，避免被长释义带偏成左对齐
+                  SizedBox(
+                    width: double.infinity,
+                    child: Text(
+                      w?.term ?? '暂无词库',
+                      style: const TextStyle(
+                        fontSize: 64,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
                   ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  w?.definition ?? '',
-                  style: TextStyle(fontSize: 24, color: Colors.white.withValues(alpha: 0.9)),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 32),
-                Text(
-                  _words.isEmpty ? '' : '${_index + 1} / ${_words.length}',
-                  style: TextStyle(fontSize: 18, color: Colors.white.withValues(alpha: 0.7)),
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.skip_previous, color: Colors.white, size: 40),
-                      onPressed: () => ContinuousPlayer.instance.jumpTo(_index - 1),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: Text(
+                      w?.definition ?? '',
+                      style: TextStyle(fontSize: 24, color: Colors.white.withValues(alpha: 0.9)),
+                      textAlign: TextAlign.center,
                     ),
-                    const SizedBox(width: 24),
-                    FloatingActionButton.large(
-                      onPressed: _toggle,
-                      child: Icon(_playing ? Icons.pause : Icons.play_arrow, size: 48),
-                    ),
-                    const SizedBox(width: 24),
-                    IconButton(
-                      icon: const Icon(Icons.skip_next, color: Colors.white, size: 40),
-                      onPressed: () => ContinuousPlayer.instance.jumpTo(_index + 1),
-                    ),
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
+        // 进度与播放控制：固定在底部
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Text(
+            _words.isEmpty ? '' : '${_index + 1} / ${_words.length}',
+            style: TextStyle(fontSize: 18, color: Colors.white.withValues(alpha: 0.7)),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 24),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                icon: const Icon(Icons.skip_previous, color: Colors.white, size: 40),
+                onPressed: () => ContinuousPlayer.instance.jumpTo(_index - 1),
+              ),
+              const SizedBox(width: 24),
+              FloatingActionButton.large(
+                onPressed: _toggle,
+                child: Icon(_playing ? Icons.pause : Icons.play_arrow, size: 48),
+              ),
+              const SizedBox(width: 24),
+              IconButton(
+                icon: const Icon(Icons.skip_next, color: Colors.white, size: 40),
+                onPressed: () => ContinuousPlayer.instance.jumpTo(_index + 1),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
 
     // 背景：自定义图片 > 纯色

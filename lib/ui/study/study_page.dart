@@ -193,24 +193,40 @@ class _StudyPageState extends State<StudyPage> {
           width: double.infinity,
           padding: const EdgeInsets.all(24),
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(w.term, style: theme.textTheme.displayMedium, textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              IconButton(
-                icon: const Icon(Icons.volume_up),
-                onPressed: () => Tts.instance.speak(w.term),
+              // 单词与释义：占满剩余空间，超长时可滚动，短内容时居中
+              Expanded(
+                child: Center(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        Text(w.term,
+                            style: theme.textTheme.displayMedium, textAlign: TextAlign.center),
+                        IconButton(
+                          icon: const Icon(Icons.volume_up),
+                          onPressed: () => Tts.instance.speak(w.term),
+                        ),
+                        if (_flipped) ...[
+                          const Divider(height: 32),
+                          Text(w.definition,
+                              style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
+                          if (w.example.isNotEmpty) ...[
+                            const SizedBox(height: 16),
+                            Text(w.example,
+                                style: theme.textTheme.bodyMedium, textAlign: TextAlign.center),
+                            if (w.exampleCn.isNotEmpty)
+                              Text(w.exampleCn,
+                                  style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
+                          ],
+                        ] else
+                          Text('点按翻面', style: theme.textTheme.bodySmall),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-              if (_flipped) ...[
-                const Divider(height: 32),
-                Text(w.definition, style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
-                if (w.example.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  Text(w.example, style: theme.textTheme.bodyMedium, textAlign: TextAlign.center),
-                  if (w.exampleCn.isNotEmpty)
-                    Text(w.exampleCn, style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
-                ],
-                const SizedBox(height: 24),
+              // 自评按钮：固定在卡片底部
+              if (_flipped)
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
@@ -228,8 +244,6 @@ class _StudyPageState extends State<StudyPage> {
                     ),
                   ],
                 ),
-              ] else
-                Text('点按翻面', style: theme.textTheme.bodySmall),
             ],
           ),
         ),
@@ -247,10 +261,23 @@ class _StudyPageState extends State<StudyPage> {
         padding: const EdgeInsets.all(24),
         child: Column(
           children: [
-            Text(w.definition, style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
-            const SizedBox(height: 8),
-            Text('选出对应的单词', style: theme.textTheme.bodySmall),
+            // 题目释义：占满剩余空间，超长时可滚动
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      Text(w.definition,
+                          style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
+                      const SizedBox(height: 8),
+                      Text('选出对应的单词', style: theme.textTheme.bodySmall),
+                    ],
+                  ),
+                ),
+              ),
+            ),
             const SizedBox(height: 16),
+            // 四个选项：固定在卡片底部
             for (var i = 0; i < options.length; i++) ...[
               SizedBox(
                 width: double.infinity,
@@ -298,9 +325,16 @@ class _StudyPageState extends State<StudyPage> {
         width: double.infinity,
         padding: const EdgeInsets.all(24),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Text(w.definition, style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
+            // 题目释义：占满剩余空间，超长时可滚动
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  child: Text(w.definition,
+                      style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
+                ),
+              ),
+            ),
             const SizedBox(height: 24),
             TextField(
               controller: _spellCtrl,
@@ -336,8 +370,7 @@ class _StudyPageState extends State<StudyPage> {
             ),
             const SizedBox(height: 16),
             if (_spellRevealed)
-              Text(w.term,
-                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+              Text(w.term, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
           ],
         ),
       ),
