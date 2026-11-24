@@ -1,10 +1,11 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../controllers/app_state.dart';
 import '../../data/db.dart';
 import '../../data/models.dart';
 
-/// 数据统计：每日背词量柱状图、每周趋势折线、正确率曲线、掌握程度环形图。
+/// 数据统计：总览卡片、每日背词量柱状图、每周趋势折线、正确率曲线、掌握程度环形图。
 class StatsPage extends StatefulWidget {
   const StatsPage({super.key});
 
@@ -15,6 +16,10 @@ class StatsPage extends StatefulWidget {
 class _StatsPageState extends State<StatsPage> {
   List<DayStat> _stats = [];
   List<MasteryBucket> _mastery = [];
+  int _totalWords = 0;
+  int _todayNew = 0;
+  int _todayReview = 0;
+  int _streak = 0;
 
   @override
   void initState() {
@@ -23,29 +28,82 @@ class _StatsPageState extends State<StatsPage> {
   }
 
   Future<void> _load() async {
-    final stats = await Db.instance.dayStats(14);
+    final stats = await Db.instance.dayStats(30);
     final mastery = await Db.instance.masteryDistribution();
+    final total = await Db.instance.totalWords();
+    final (todayNew, todayReview) = await AppState.instance.todayProgress();
+    final streak = _calcStreak(await Db.instance.dayStats(400));
+    if (!mounted) return;
     setState(() {
       _stats = stats;
       _mastery = mastery;
+      _totalWords = total;
+      _todayNew = todayNew;
+      _todayReview = todayReview;
+      _streak = streak;
     });
+  }
+
+  String _fmt(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  /// 连续学习天数：只记录不惩罚——今天还没学不打断，从昨天继续往上数。
+  int _calcStreak(List<DayStat> all) {
+    final active =
+        all.where((s) => s.newCount + s.reviewCount > 0).map((s) => s.date).toSet();
+    var day = DateTime.now();
+    if (!active.contains(_fmt(day))) day = day.subtract(const Duration(days: 1));
+    var streak = 0;
+    while (active.contains(_fmt(day))) {
+      streak++;
+      day = day.subtract(const Duration(days: 1));
+    }
+    return streak;
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    if (_stats.isEmpty) {
+    if (_stats.isEmpty && _totalWords == 0) {
       return Center(
           child: Text('还没有学习记录', style: theme.textTheme.titleMedium));
     }
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.of(context).padding.bottom),
       children: [
-        _chartCard(theme, '每日背词量（近 14 天）', _dailyBar(theme)),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _overviewCard(theme, '累计词数', '$_totalWords'),
+            const SizedBox(width: 8),
+            _overviewCard(theme, '今日', '新$_todayNew 复$_todayReview'),
+            const SizedBox(width: 8),
+            _overviewCard(theme, '连续学习', '$_streak 天'),
+          ],
+        ),
+        const SizedBox(height: 16),
+        _chartCard(theme, '每日背词量（近 30 天）', _dailyBar(theme)),
         _chartCard(theme, '每周趋势（新学+复习折线）', _trendLine(theme)),
         _chartCard(theme, '正确率变化', _accuracyLine(theme)),
         _chartCard(theme, '掌握程度分布', _masteryPie(theme)),
       ],
+    );
+  }
+
+  Widget _overviewCard(ThemeData theme, String title, String value) {
+    return Expanded(
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
+          child: Column(
+            children: [
+              Text(value, style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
+              const SizedBox(height: 4),
+              Text(title, style: theme.textTheme.bodySmall),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

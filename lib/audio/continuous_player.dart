@@ -26,6 +26,8 @@ class ContinuousPlayer {
   int gapSeconds = 3;
   int? stopAfterMinutes; // 设定时长停止
   int? stopAfterCount; // 设定条数停止
+  bool loop = false; // 循环播放；false = 播完暂停
+  bool exampleEnabled = true; // 例句开关（mode>=1 时生效）
   DateTime? _startedAt;
 
   bool get isPlaying => _playing;
@@ -75,8 +77,16 @@ class ContinuousPlayer {
 
       if (!_playing) break;
       _index++;
+      if (_index >= _words.length) {
+        // 到达末尾：循环则从头继续，否则停止（不发出越界进度，避免显示 3/2）
+        if (loop) {
+          _index = 0;
+        } else {
+          break;
+        }
+      }
       _progress.add(_index);
-      if (_index < _words.length && gapSeconds > 0) {
+      if (gapSeconds > 0) {
         await _sleep(gapSeconds);
       }
     }
@@ -85,10 +95,10 @@ class ContinuousPlayer {
   }
 
   Future<void> _speakWord(Word w) async {
-    if (w.example.isNotEmpty && mode >= 1) {
+    if (exampleEnabled && w.example.isNotEmpty && mode >= 1) {
       await Tts.instance.speak(w.example);
     }
-    if (w.exampleCn.isNotEmpty && mode >= 1) {
+    if (exampleEnabled && w.exampleCn.isNotEmpty && mode >= 1) {
       await _sleep(1);
       await Tts.instance.speakCn(w.exampleCn);
     }

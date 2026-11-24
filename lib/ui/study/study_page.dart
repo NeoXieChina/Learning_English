@@ -130,7 +130,10 @@ class _StudyPageState extends State<StudyPage> {
       );
     }
 
-    return Column(
+    // 底部避让毛玻璃导航栏（extendBody 时高度由 Scaffold 注入）
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
+      child: Column(
       children: [
         // 进度条 + 模式切换
         Padding(
@@ -169,6 +172,7 @@ class _StudyPageState extends State<StudyPage> {
           ),
         ),
       ],
+      ),
     );
   }
 
@@ -230,17 +234,38 @@ class _StudyPageState extends State<StudyPage> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
+                    // 四档自评（SM-2 quality：忘了0 模糊1 记得3 简单4）
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                        minimumSize: const Size(0, 40),
+                      ),
+                      onPressed: () => _nextCard(0),
+                      child: const Text('忘了', style: TextStyle(fontSize: 15)),
+                    ),
                     FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        minimumSize: const Size(0, 40),
+                      ),
                       onPressed: () => _nextCard(1),
-                      child: const Text('模糊', style: TextStyle(fontSize: 18)),
+                      child: const Text('模糊', style: TextStyle(fontSize: 15)),
                     ),
                     FilledButton(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        minimumSize: const Size(0, 40),
+                      ),
                       onPressed: () => _nextCard(3),
-                      child: const Text('记得', style: TextStyle(fontSize: 18)),
+                      child: const Text('记得', style: TextStyle(fontSize: 15)),
                     ),
                     FilledButton(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        minimumSize: const Size(0, 40),
+                      ),
                       onPressed: () => _nextCard(4),
-                      child: const Text('很熟', style: TextStyle(fontSize: 18)),
+                      child: const Text('简单', style: TextStyle(fontSize: 15)),
                     ),
                   ],
                 ),

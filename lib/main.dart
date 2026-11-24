@@ -1,4 +1,7 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'controllers/app_state.dart';
@@ -10,6 +13,13 @@ import 'ui/study/study_page.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 沉浸式：边缘到边缘绘制，系统栏透明
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarDividerColor: Colors.transparent,
+  ));
   await AppState.instance.load();
   runApp(const LearnEnglishApp());
 }
@@ -72,6 +82,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final pages = const [
       StudyPage(),
       PlayerPage(),
@@ -80,18 +91,28 @@ class _HomeShellState extends State<HomeShell> {
       SettingsPage(),
     ];
     return Scaffold(
-      // SafeArea 避开状态栏/刘海；底部由 NavigationBar 自行避让手势条
-      body: SafeArea(top: true, bottom: false, child: pages[_tab]),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.school_outlined), label: '学习'),
-          NavigationDestination(icon: Icon(Icons.graphic_eq), label: '朗读'),
-          NavigationDestination(icon: Icon(Icons.insights_outlined), label: '统计'),
-          NavigationDestination(icon: Icon(Icons.auto_stories_outlined), label: '词书'),
-          NavigationDestination(icon: Icon(Icons.settings_outlined), label: '设置'),
-        ],
+      // 沉浸式：页面内容延伸到底部导航栏后面
+      extendBody: true,
+      body: _tab == 1
+          ? pages[_tab]
+          : SafeArea(top: true, bottom: false, child: pages[_tab]),
+      bottomNavigationBar: ClipRect(
+        // 毛玻璃效果：内容从导航栏后面滚过
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+          child: NavigationBar(
+            backgroundColor: scheme.surface.withValues(alpha: 0.72),
+            selectedIndex: _tab,
+            onDestinationSelected: (i) => setState(() => _tab = i),
+            destinations: const [
+              NavigationDestination(icon: Icon(Icons.school_outlined), label: '学习'),
+              NavigationDestination(icon: Icon(Icons.graphic_eq), label: '朗读'),
+              NavigationDestination(icon: Icon(Icons.insights_outlined), label: '统计'),
+              NavigationDestination(icon: Icon(Icons.auto_stories_outlined), label: '词书'),
+              NavigationDestination(icon: Icon(Icons.settings_outlined), label: '设置'),
+            ],
+          ),
+        ),
       ),
     );
   }

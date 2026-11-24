@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
@@ -74,6 +75,11 @@ class _PlayerPageState extends State<PlayerPage> {
   @override
   Widget build(BuildContext context) {
     final w = _index < _words.length ? _words[_index] : null;
+    // 前景色按背景亮度取：深底用白、浅底用黑；背景图强制白字（底部有暗色叠层）
+    final bool hasImage = _bgImagePath != null && !kIsWeb && File(_bgImagePath!).existsSync();
+    final bool darkBg = hasImage || _bgColor.computeLuminance() < 0.5;
+    final Color fg = darkBg ? Colors.white : Colors.black87;
+    final Color fgDim = darkBg ? Colors.white70 : Colors.black54;
     Widget body = Column(
       children: [
         // 单词与释义：占满剩余空间，超长时可上下滚动
@@ -89,10 +95,10 @@ class _PlayerPageState extends State<PlayerPage> {
                     width: double.infinity,
                     child: Text(
                       w?.term ?? '暂无词库',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 64,
                         fontWeight: FontWeight.bold,
-                        color: Colors.white,
+                        color: fg,
                       ),
                       textAlign: TextAlign.center,
                     ),
@@ -102,7 +108,7 @@ class _PlayerPageState extends State<PlayerPage> {
                     width: double.infinity,
                     child: Text(
                       w?.definition ?? '',
-                      style: TextStyle(fontSize: 24, color: Colors.white.withValues(alpha: 0.9)),
+                      style: TextStyle(fontSize: 24, color: fg.withValues(alpha: 0.9)),
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -116,7 +122,7 @@ class _PlayerPageState extends State<PlayerPage> {
           padding: const EdgeInsets.only(bottom: 16),
           child: Text(
             _words.isEmpty ? '' : '${_index + 1} / ${_words.length}',
-            style: TextStyle(fontSize: 18, color: Colors.white.withValues(alpha: 0.7)),
+            style: TextStyle(fontSize: 18, color: fgDim),
           ),
         ),
         Padding(
@@ -125,7 +131,7 @@ class _PlayerPageState extends State<PlayerPage> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               IconButton(
-                icon: const Icon(Icons.skip_previous, color: Colors.white, size: 40),
+                icon: Icon(Icons.skip_previous, color: fg, size: 40),
                 onPressed: () => ContinuousPlayer.instance.jumpTo(_index - 1),
               ),
               const SizedBox(width: 24),
@@ -135,7 +141,7 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
               const SizedBox(width: 24),
               IconButton(
-                icon: const Icon(Icons.skip_next, color: Colors.white, size: 40),
+                icon: Icon(Icons.skip_next, color: fg, size: 40),
                 onPressed: () => ContinuousPlayer.instance.jumpTo(_index + 1),
               ),
             ],
@@ -144,18 +150,31 @@ class _PlayerPageState extends State<PlayerPage> {
       ],
     );
 
-    // 背景：自定义图片 > 纯色
+    // 背景：自定义图片 > 纯色；图片加暗色叠层保证前景始终可读
     Decoration deco = BoxDecoration(color: _bgColor);
-    if (_bgImagePath != null && !kIsWeb && File(_bgImagePath!).existsSync()) {
+    if (hasImage) {
       deco = BoxDecoration(
         image: DecorationImage(image: FileImage(File(_bgImagePath!)), fit: BoxFit.cover),
       );
     }
-    body = Container(decoration: deco, child: SafeArea(child: Center(child: body)));
+    body = Container(
+      decoration: deco,
+      foregroundDecoration: hasImage
+          ? BoxDecoration(color: Colors.black.withValues(alpha: 0.3))
+          : null,
+      child: SafeArea(child: body),
+    );
 
     return Scaffold(
+      // 沉浸式：背景铺满整屏（含标题栏和状态栏后面），颜色统一
+      extendBodyBehindAppBar: true,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('连续朗读'),
+        backgroundColor: Colors.transparent,
+        foregroundColor: fg,
+        elevation: 0,
+        systemOverlayStyle: darkBg ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
         actions: [
           IconButton(
             icon: const Icon(Icons.settings),
@@ -235,6 +254,24 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                 ),
               ]),
+              SwitchListTile(
+                title: const Text('循环播放'),
+                subtitle: const Text('关闭时播完整个词表后暂停'),
+                value: p.loop,
+                onChanged: (v) {
+                  p.loop = v;
+                  setSheet(() {});
+                },
+              ),
+              SwitchListTile(
+                title: const Text('朗读例句'),
+                subtitle: const Text('关闭后只读单词（中+英/拼读模式下生效）'),
+                value: p.exampleEnabled,
+                onChanged: (v) {
+                  p.exampleEnabled = v;
+                  setSheet(() {});
+                },
+              ),
               SwitchListTile(
                 title: const Text('30 分钟后自动停止'),
                 value: p.stopAfterMinutes == 30,

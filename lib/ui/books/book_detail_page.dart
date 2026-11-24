@@ -71,6 +71,53 @@ class _BookDetailPageState extends State<BookDetailPage> {
         SnackBar(content: Text('当前学习词书已切换为「${widget.book.name}」')));
   }
 
+  /// 手动添加单词到当前词书：前提是已导入离线词典，释义自动补全。
+  Future<void> _addWordManually() async {
+    final term = await _askName('输入单词');
+    if (term == null || term.trim().isEmpty) return;
+    final word = term.trim().toLowerCase();
+
+    final dictCount = await Db.instance.dictEntryCount();
+    if (dictCount == 0) {
+      _toast('请先导入离线词典，手动添加的词会用词典补全释义');
+      return;
+    }
+    final def = await Db.instance.lookupDict(word);
+    if (def == null || def.isEmpty) {
+      _toast('词典中查不到「$word」，无法补全释义');
+      return;
+    }
+    await Db.instance.addWord(Word(
+      bookId: widget.book.id!,
+      term: word,
+      definition: def,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    ));
+    _toast('已添加「$word」并补全释义');
+    await _load();
+  }
+
+  Future<String?> _askName(String title) async {
+    final ctrl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(controller: ctrl, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('确定')),
+        ],
+      ),
+    );
+  }
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -91,6 +138,11 @@ class _BookDetailPageState extends State<BookDetailPage> {
               child: Center(child: Text('学习中')),
             ),
         ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _addWordManually,
+        icon: const Icon(Icons.add),
+        label: const Text('添加单词'),
       ),
       body: Column(
         children: [
