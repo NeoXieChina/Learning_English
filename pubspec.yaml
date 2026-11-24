@@ -30,11 +30,23 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  material_ui: ^1.1.0
-
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
+  material_ui: ^1.1.0
+  # 本地存储
+  sqflite: ^2.3.3
+  sqflite_common_ffi: ^2.3.3
+  path: ^1.9.0
+  path_provider: ^2.1.4
+  shared_preferences: ^2.3.2
+  # 文件导入导出
+  file_picker: ^13.4.1
+  archive: ^4.0.0
+  # 音频：连续朗读 + 后台播放
+  just_audio: ^0.9.40
+  audio_service: ^0.18.15
+  flutter_tts: ^4.0.2
+  # 图表
+  fl_chart: ^0.69.0
 
 dev_dependencies:
   flutter_test:

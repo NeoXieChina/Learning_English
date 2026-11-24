@@ -1,0 +1,109 @@
+import 'dart:async';
+
+import '../audio/tts.dart';
+import '../data/models.dart';
+
+/// 连续朗读模式（参考金山词霸）。
+///
+/// 朗读顺序：例句 → 例句中文释义 → 单词 → 逐字母拼读 → 单词。
+/// 三种模式：纯英文 / 中文+英文 / 中文+英文+拼读。
+/// 每词重复次数、词间间隔可调；可按时长或条数自动停止。
+class ContinuousPlayer {
+  ContinuousPlayer._();
+  static final ContinuousPlayer instance = ContinuousPlayer._();
+
+  final _progress = StreamController<int>.broadcast();
+  Stream<int> get progress => _progress.stream; // 当前下标，-1 表示停止
+
+  List<Word> _words = [];
+  int _index = 0;
+  bool _playing = false;
+  Timer? _gapTimer;
+
+  // 可调参数
+  int mode = 0; // 0 纯英文 1 中+英 2 中+英+拼读
+  int repeatsPerWord = 2;
+  int gapSeconds = 3;
+  int? stopAfterMinutes; // 设定时长停止
+  int? stopAfterCount; // 设定条数停止
+  DateTime? _startedAt;
+
+  bool get isPlaying => _playing;
+  int get index => _index;
+  Word? get currentWord => _index < _words.length ? _words[_index] : null;
+
+  Future<void> start(List<Word> words, {int fromIndex = 0}) async {
+    await stop();
+    _words = words;
+    _index = fromIndex.clamp(0, words.isEmpty ? 0 : words.length - 1);
+    _playing = true;
+    _startedAt = DateTime.now();
+    _progress.add(_index);
+    unawaited(_run());
+  }
+
+  Future<void> stop() async {
+    _playing = false;
+    _gapTimer?.cancel();
+    _gapTimer = null;
+    _progress.add(-1);
+  }
+
+  Future<void> jumpTo(int i) async {
+    if (!_playing) return;
+    _index = i.clamp(0, _words.length - 1);
+    _progress.add(_index);
+  }
+
+  Future<void> _run() async {
+    while (_playing && _index < _words.length) {
+      // 自动停止条件
+      if (stopAfterCount != null && _index >= stopAfterCount!) break;
+      if (stopAfterMinutes != null && _startedAt != null &&
+          DateTime.now().difference(_startedAt!).inMinutes >= stopAfterMinutes!) {
+        break;
+      }
+
+      final w = _words[_index];
+      for (var r = 0; r < repeatsPerWord && _playing; r++) {
+        await _speakWord(w);
+        if (!_playing) break;
+        if (r < repeatsPerWord - 1) {
+          await _sleep(1);
+        }
+      }
+
+      if (!_playing) break;
+      _index++;
+      _progress.add(_index);
+      if (_index < _words.length && gapSeconds > 0) {
+        await _sleep(gapSeconds);
+      }
+    }
+    _playing = false;
+    _progress.add(-1);
+  }
+
+  Future<void> _speakWord(Word w) async {
+    if (w.example.isNotEmpty && mode >= 1) {
+      await Tts.instance.speak(w.example);
+    }
+    if (w.exampleCn.isNotEmpty && mode >= 1) {
+      await _sleep(1);
+      await Tts.instance.speakCn(w.exampleCn);
+    }
+    await Tts.instance.speak(w.term);
+    if (mode >= 2) {
+      await _sleep(1);
+      await Tts.instance.spellOut(w.term);
+      await _sleep(1);
+      await Tts.instance.speak(w.term);
+    }
+  }
+
+  Future<void> _sleep(int seconds) async {
+    final c = Completer<void>();
+    _gapTimer = Timer(Duration(seconds: seconds), c.complete);
+    await c.future;
+  }
+}

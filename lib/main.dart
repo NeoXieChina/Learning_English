@@ -1,121 +1,97 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
-void main() {
-  runApp(const MyApp());
+import 'controllers/app_state.dart';
+import 'ui/books/books_page.dart';
+import 'ui/player/player_page.dart';
+import 'ui/settings/settings_page.dart';
+import 'ui/stats/stats_page.dart';
+import 'ui/study/study_page.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await AppState.instance.load();
+  runApp(const LearnEnglishApp());
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+class LearnEnglishApp extends StatelessWidget {
+  const LearnEnglishApp({super.key});
 
-  // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
+    // 跟随系统深浅色；字号整体偏大、极简干净
     return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
+      title: '背单词',
+      debugShowCheckedModeBanner: false,
+      theme: _theme(Brightness.light),
+      darkTheme: _theme(Brightness.dark),
+      themeMode: ThemeMode.system,
+      home: const HomeShell(),
+    );
+  }
+
+  ThemeData _theme(Brightness b) {
+    final scheme = ColorScheme.fromSeed(
+      seedColor: const Color(0xFF4A6AAB),
+      brightness: b,
+    );
+    return ThemeData(
+      colorScheme: scheme,
+      useMaterial3: true,
+      fontFamily: null,
+      textTheme: Typography.material2021(platform: defaultTargetPlatform)
+          .englishLike
+          .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface)
+          .copyWith(
+            titleMedium: const TextStyle(fontSize: 20),
+            titleLarge: const TextStyle(fontSize: 24),
+            displayMedium: const TextStyle(fontSize: 48, fontWeight: FontWeight.w600),
+            bodyMedium: const TextStyle(fontSize: 18),
+            bodySmall: const TextStyle(fontSize: 15),
+          ),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+/// 底部导航：学习（启动默认页）/ 朗读 / 统计 / 词书 / 设置。
+/// 核心功能不超过两次点击：打开 app → 学习。
+class HomeShell extends StatefulWidget {
+  const HomeShell({super.key});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<HomeShell> createState() => _HomeShellState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
-  }
+class _HomeShellState extends State<HomeShell> {
+  int _tab = 0;
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
+    final pages = const [
+      StudyPage(),
+      PlayerPage(),
+      StatsPage(),
+      BooksPage(),
+      SettingsPage(),
+    ];
     return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-          ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+      // SafeArea 避开状态栏/刘海；底部由 NavigationBar 自行避让手势条
+      body: SafeArea(top: true, bottom: false, child: pages[_tab]),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.school_outlined), label: '学习'),
+          NavigationDestination(icon: Icon(Icons.graphic_eq), label: '朗读'),
+          NavigationDestination(icon: Icon(Icons.insights_outlined), label: '统计'),
+          NavigationDestination(icon: Icon(Icons.auto_stories_outlined), label: '词书'),
+          NavigationDestination(icon: Icon(Icons.settings_outlined), label: '设置'),
+        ],
       ),
     );
   }
