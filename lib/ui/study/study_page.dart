@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../audio/tts.dart';
@@ -14,7 +16,7 @@ class StudyPage extends StatefulWidget {
   State<StudyPage> createState() => _StudyPageState();
 }
 
-class _StudyPageState extends State<StudyPage> {
+class _StudyPageState extends State<StudyPage> with SingleTickerProviderStateMixin {
   StudySession? _session;
   bool _loading = true;
   int _mode = 0;
@@ -23,6 +25,11 @@ class _StudyPageState extends State<StudyPage> {
 
   // 翻卡状态
   bool _flipped = false;
+  // 翻转动画：一张卡连续转 180°，90° 处切换正反面
+  late final AnimationController _flipCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 500),
+  );
   // 选择题状态
   List<List<String>> _quizOptions = [];
   int? _picked;
@@ -52,6 +59,10 @@ class _StudyPageState extends State<StudyPage> {
     _bookName = books.firstWhere((b) => b.id == bookId).name;
     final session = await buildSession(bookId);
     _quizOptions = session == null ? [] : _buildQuiz(session);
+    // 复位翻转动画，避免停在背面状态
+    _flipCtrl
+      ..stop()
+      ..value = 0;
     setState(() {
       _session = session;
       _loading = false;
@@ -88,6 +99,10 @@ class _StudyPageState extends State<StudyPage> {
     final s = _session!;
     await submitReview(s.current, isNew: s.currentIsNew, quality: quality);
     s.advance();
+    // 复位翻转动画，让下一张从正面开始
+    _flipCtrl
+      ..stop()
+      ..value = 0;
     setState(() {
       _flipped = false;
       _picked = null;
@@ -101,6 +116,19 @@ class _StudyPageState extends State<StudyPage> {
     setState(() => _mode = m);
     AppState.instance.studyModeIndex = m;
     AppState.instance.save();
+  }
+
+  /// 翻面：整卡 3D 旋转 180°，在 90° 处切换正反面内容
+  void _flip() {
+    if (_flipCtrl.isAnimating) return;
+    if (_flipped) {
+      // 翻回正面：角度从 180° 转回 0°
+      setState(() => _flipped = false);
+      _flipCtrl.reverse();
+    } else {
+      setState(() => _flipped = true);
+      _flipCtrl.forward(from: 0);
+    }
   }
 
   @override
@@ -191,46 +219,48 @@ class _StudyPageState extends State<StudyPage> {
   Widget _flipCard(ThemeData theme, StudySession s) {
     final w = s.current;
     return GestureDetector(
-      onTap: () => setState(() => _flipped = !_flipped),
-      child: Card(
+      onTap: _flip,
+      // 整卡连续旋转 180°：前 90° 显示正面并转走，后 90° 显示背面（镜像矫正）转正
+      child: AnimatedBuilder(
+        animation: _flipCtrl,
+        builder: (context, _) {
+          final t = Curves.easeInOut.transform(_flipCtrl.value);
+          final angle = t * math.pi;
+          // 90° 前是正面，90° 后是背面
+          final showBack = _flipCtrl.value >= 0.5;
+          return Transform(
+            alignment: Alignment.center,
+            transform: Matrix4.identity()
+              ..setEntry(3, 2, 0.001)
+              ..rotateY(angle),
+            child: showBack
+                ? Transform(
+                    // 背面已旋转超过 90°，镜像翻回让文字正向可读
+                    alignment: Alignment.center,
+                    transform: Matrix4.identity()..rotateY(math.pi),
+                    child: _buildCard(theme, w, flipped: true),
+                  )
+                : _buildCard(theme, w, flipped: false),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCard(ThemeData theme, Word w, {required bool flipped}) {
+    return Card(
+      // 撑满 Expanded 剩余空间：屏幕高度去掉进度条、导航栏等固定部分
+      child: SizedBox.expand(
         child: Container(
-          width: double.infinity,
           padding: const EdgeInsets.all(24),
+          // 释义区滚动 + 自评按钮固定底部
           child: Column(
             children: [
-              // 单词与释义：占满剩余空间，超长时可滚动，短内容时居中
               Expanded(
-                child: Center(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      children: [
-                        Text(w.term,
-                            style: theme.textTheme.displayMedium, textAlign: TextAlign.center),
-                        IconButton(
-                          icon: const Icon(Icons.volume_up),
-                          onPressed: () => Tts.instance.speak(w.term),
-                        ),
-                        if (_flipped) ...[
-                          const Divider(height: 32),
-                          Text(w.definition,
-                              style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
-                          if (w.example.isNotEmpty) ...[
-                            const SizedBox(height: 16),
-                            Text(w.example,
-                                style: theme.textTheme.bodyMedium, textAlign: TextAlign.center),
-                            if (w.exampleCn.isNotEmpty)
-                              Text(w.exampleCn,
-                                  style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
-                          ],
-                        ] else
-                          Text('点按翻面', style: theme.textTheme.bodySmall),
-                      ],
-                    ),
-                  ),
-                ),
+                child: _flipFace(theme, w, flipped: flipped),
               ),
-              // 自评按钮：固定在卡片底部
-              if (_flipped)
+              // 自评按钮：固定在背面底部，不随内容滚动
+              if (flipped)
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
@@ -273,6 +303,51 @@ class _StudyPageState extends State<StudyPage> {
           ),
         ),
       ),
+    );
+  }
+
+  /// 翻卡内容：正面单词居中；背面单词固定顶部、释义区滚动、自评按钮固定底部。
+  /// 背面在卡片转到 90°（内容不可见）时才显示，因此无需位置动画也不会跳变。
+  Widget _flipFace(ThemeData theme, Word w, {required bool flipped}) {
+    // 单词与发音按钮：正面居中占满，背面固定在顶部
+    final wordBlock = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(w.term, style: theme.textTheme.displayMedium, textAlign: TextAlign.center),
+        IconButton(
+          icon: const Icon(Icons.volume_up),
+          onPressed: () => Tts.instance.speak(w.term),
+        ),
+      ],
+    );
+    return Column(
+      children: [
+        flipped
+            ? wordBlock
+            : Expanded(child: Center(child: wordBlock)),
+        if (flipped) ...[
+          const Divider(height: 32),
+          // 释义/例句：占满剩余空间，超长时可滚动，短内容时居中
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    Text(w.definition,
+                        style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
+                    if (w.example.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      Text(w.example, style: theme.textTheme.bodyMedium, textAlign: TextAlign.center),
+                      if (w.exampleCn.isNotEmpty)
+                        Text(w.exampleCn, style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 
