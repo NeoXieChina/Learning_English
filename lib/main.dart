@@ -80,6 +80,15 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
 
+  static const _icons = [
+    Icons.school_outlined,
+    Icons.graphic_eq,
+    Icons.insights_outlined,
+    Icons.auto_stories_outlined,
+    Icons.settings_outlined,
+  ];
+  static const _labels = ['学习', '朗读', '统计', '词书', '设置'];
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -96,21 +105,61 @@ class _HomeShellState extends State<HomeShell> {
       body: _tab == 1
           ? pages[_tab]
           : SafeArea(top: true, bottom: false, child: pages[_tab]),
-      bottomNavigationBar: ClipRect(
-        // 毛玻璃效果：内容从导航栏后面滚过
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-          child: NavigationBar(
-            backgroundColor: scheme.surface.withValues(alpha: 0.72),
-            selectedIndex: _tab,
-            onDestinationSelected: (i) => setState(() => _tab = i),
-            destinations: const [
-              NavigationDestination(icon: Icon(Icons.school_outlined), label: '学习'),
-              NavigationDestination(icon: Icon(Icons.graphic_eq), label: '朗读'),
-              NavigationDestination(icon: Icon(Icons.insights_outlined), label: '统计'),
-              NavigationDestination(icon: Icon(Icons.auto_stories_outlined), label: '词书'),
-              NavigationDestination(icon: Icon(Icons.settings_outlined), label: '设置'),
+      // 悬浮 tab 栏：左右留边、圆角胶囊、带投影，与屏幕底部脱开
+      bottomNavigationBar: Padding(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.paddingOf(context).bottom + 12),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: [
+              BoxShadow(
+                color: scheme.shadow.withValues(alpha: 0.15),
+                blurRadius: 16,
+                offset: const Offset(0, 4),
+              ),
             ],
+          ),
+          child: ClipRRect(
+            // 毛玻璃效果：内容从导航栏后面滚过
+            borderRadius: BorderRadius.circular(24),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              child: Container(
+                height: 60,
+                color: scheme.surface.withValues(alpha: 0.72),
+                child: Row(
+                  children: [
+                    for (final i in List.generate(pages.length, (i) => i))
+                      Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => setState(() => _tab = i),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                _icons[i],
+                                size: 22,
+                                color: i == _tab ? scheme.primary : scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _labels[i],
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  height: 1.0,
+                                  color: i == _tab ? scheme.primary : scheme.onSurfaceVariant,
+                                  fontWeight: i == _tab ? FontWeight.w600 : FontWeight.w400,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ),
