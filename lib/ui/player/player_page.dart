@@ -95,11 +95,17 @@ class _PlayerPageState extends State<PlayerPage> {
       return;
     }
     if (_words.isEmpty) return;
-    // 播放列表：乱序模式下打乱副本
+    // 播放列表：乱序模式下打乱副本，当前词放到队首
     final playWords = List<Word>.from(_words);
-    if (_orderMode == 1) playWords.shuffle();
+    var fromIndex = _index;
+    if (_orderMode == 1) {
+      playWords.shuffle();
+      final current = playWords.removeAt(_index);
+      playWords.insert(0, current);
+      fromIndex = 0;
+    }
     ContinuousPlayer.instance.loop = _orderMode != 2; // 单次不循环
-    await ContinuousPlayer.instance.start(playWords, fromIndex: 0);
+    await ContinuousPlayer.instance.start(playWords, fromIndex: fromIndex);
   }
 
   /// 切换播放顺序：顺序循环 → 乱序循环 → 单次
@@ -401,15 +407,6 @@ class _PlayerPageState extends State<PlayerPage> {
                 value: p.loop,
                 onChanged: (v) {
                   p.loop = v;
-                  setSheet(() {});
-                },
-              ),
-              SwitchListTile(
-                title: const Text('朗读例句'),
-                subtitle: const Text('关闭后只读单词（中+英/拼读模式下生效）'),
-                value: p.exampleEnabled,
-                onChanged: (v) {
-                  p.exampleEnabled = v;
                   setSheet(() {});
                 },
               ),

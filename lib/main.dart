@@ -29,12 +29,11 @@ void main() async {
   await AppState.instance.load();
   // 首次启动：导入内置词典 + 预置默认词书
   await Seed.ensureSeeded();
-  // 首次启动先显示引导页（申请通知权限）；之后启动直接进入并预下载模型
+  // 首次启动先显示引导页；之后启动直接进入主界面
   final sp = await SharedPreferences.getInstance();
   final onboarded = sp.getBool('onboardingDone') ?? false;
-  if (onboarded) {
-    unawaited(Tts.instance.preloadKitten(showNotifications: true));
-  }
+  // 恢复朗读引擎选择并检测系统 TTS 语言支持
+  unawaited(Tts.instance.loadEnginePreference());
   runApp(LearnEnglishApp(showOnboarding: !onboarded));
 }
 

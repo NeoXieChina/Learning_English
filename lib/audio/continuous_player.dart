@@ -27,7 +27,6 @@ class ContinuousPlayer {
   int? stopAfterMinutes; // 设定时长停止
   int? stopAfterCount; // 设定条数停止
   bool loop = false; // 循环播放；false = 播完暂停
-  bool exampleEnabled = true; // 例句开关（mode>=1 时生效）
   DateTime? _startedAt;
 
   bool get isPlaying => _playing;
@@ -97,12 +96,10 @@ class ContinuousPlayer {
   }
 
   Future<void> _speakWord(Word w) async {
-    if (exampleEnabled && w.example.isNotEmpty && mode >= 1) {
-      await Tts.instance.speak(w.example);
-    }
-    if (exampleEnabled && w.exampleCn.isNotEmpty && mode >= 1) {
+    // 中+英：先读中文释义，再读英文单词（mode>=1）；拼读模式再追加逐字母拼读
+    if (mode >= 1) {
       await _sleep(1);
-      await Tts.instance.speakCn(w.exampleCn);
+      await Tts.instance.speakCn(_cnTextToRead(w));
     }
     await Tts.instance.speak(w.term);
     if (mode >= 2) {
@@ -112,6 +109,14 @@ class ContinuousPlayer {
       await Tts.instance.speak(w.term);
     }
   }
+
+  /// 中文释义朗读文本：去掉词性缩写（vt./n. 等），多义项合并成一段。
+  String _cnTextToRead(Word w) => w.definition
+      .split('\n')
+      .map((line) => line.replaceFirst(
+          RegExp(r'^([a-zA-Z]{1,3}\.(\s*&\s*[a-zA-Z]{1,3}\.)*)\s*'), ''))
+      .where((t) => t.trim().isNotEmpty)
+      .join('；');
 
   Future<void> _sleep(int seconds) async {
     final c = Completer<void>();

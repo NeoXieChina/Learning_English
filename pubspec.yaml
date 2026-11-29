@@ -45,13 +45,13 @@ dependencies:
   just_audio: ^0.9.40
   audio_service: ^0.18.15
   flutter_tts: ^4.0.2
-  # TTS 首选：KittenTTS 离线本地合成；其次 Edge 在线神经语音；系统 TTS 兜底
-  kittentts: ^0.1.0
-  # TTS 在线方案：微软 Edge 在线神经语音（系统 TTS 兜底）
-  flutter_edge_tts: ^0.0.2
+  # Edge 在线神经语音（gitee 镜像，国内访问友好）
+  edge_tts_dart:
+    git:
+      url: https://gitee.com/neoxiechina/edgetts-dart.git
+      ref: main
   # 图表
   fl_chart: ^0.69.0
-  flutter_local_notifications: ^23.0.3
 
 dev_dependencies:
   flutter_test:

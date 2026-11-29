@@ -44,19 +44,36 @@ class _SettingsPageState extends State<SettingsPage> {
         Text('发音', style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),
         Card(
-          child: ListTile(
-            title: const Text('口音'),
-            trailing: SegmentedButton<Accent>(
-              segments: const [
-                ButtonSegment(value: Accent.american, label: Text('美式')),
-                ButtonSegment(value: Accent.british, label: Text('英式')),
-              ],
-              selected: {Tts.instance.accent},
-              onSelectionChanged: (s) {
-                setState(() => Tts.instance.setAccent(s.first));
-              },
+          child: Column(children: [
+            ListTile(
+              title: const Text('口音'),
+              trailing: SegmentedButton<Accent>(
+                segments: const [
+                  ButtonSegment(value: Accent.american, label: Text('美式')),
+                  ButtonSegment(value: Accent.british, label: Text('英式')),
+                ],
+                selected: {Tts.instance.accent},
+                onSelectionChanged: (s) {
+                  setState(() => Tts.instance.setAccent(s.first));
+                },
+              ),
             ),
-          ),
+            ListTile(
+              title: const Text('朗读引擎'),
+              subtitle: const Text('自动=优先系统 TTS，语言不支持时用在线语音'),
+              trailing: SegmentedButton<TtsEngine>(
+                segments: const [
+                  ButtonSegment(value: TtsEngine.auto, label: Text('自动')),
+                  ButtonSegment(value: TtsEngine.system, label: Text('系统')),
+                  ButtonSegment(value: TtsEngine.edge, label: Text('Edge')),
+                ],
+                selected: {Tts.instance.engine},
+                onSelectionChanged: (s) {
+                  setState(() => Tts.instance.setEngine(s.first));
+                },
+              ),
+            ),
+          ]),
         ),
         const SizedBox(height: 16),
         Text('备份', style: theme.textTheme.titleMedium),
