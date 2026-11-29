@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../audio/continuous_player.dart';
+import '../../audio/tts.dart';
 import '../../data/db.dart';
 import '../../data/models.dart';
 
@@ -62,6 +63,8 @@ class _PlayerPageState extends State<PlayerPage> {
     var bookId = sp.getInt('playerBookId') ?? -1;
     if (_books.every((b) => b.id != bookId)) bookId = _books.first.id!;
     await _loadBook(bookId);
+    // 预绑定系统 TTS 引擎，避免首次点播放时等待绑定
+    unawaited(Tts.instance.warmUp());
   }
 
   Future<void> _loadBook(int bookId) async {
@@ -91,7 +94,8 @@ class _PlayerPageState extends State<PlayerPage> {
 
   Future<void> _toggle() async {
     if (_playing) {
-      await ContinuousPlayer.instance.stop();
+      // 不等待：立即置为停止状态，避免按钮连续点击时无响应
+      ContinuousPlayer.instance.stop();
       return;
     }
     if (_words.isEmpty) return;

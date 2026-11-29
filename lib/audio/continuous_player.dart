@@ -96,27 +96,53 @@ class ContinuousPlayer {
   }
 
   Future<void> _speakWord(Word w) async {
-    // 中+英：先读中文释义，再读英文单词（mode>=1）；拼读模式再追加逐字母拼读
-    if (mode >= 1) {
-      await _sleep(1);
-      await Tts.instance.speakCn(_cnTextToRead(w));
-    }
+    // 顺序：英文单词 → 拼读（仅中+英+拼读模式）→ 中文释义（含词性）
     await Tts.instance.speak(w.term);
     if (mode >= 2) {
       await _sleep(1);
       await Tts.instance.spellOut(w.term);
       await _sleep(1);
-      await Tts.instance.speak(w.term);
+    }
+    if (mode >= 1) {
+      await Tts.instance.speakCn(_cnTextToRead(w));
     }
   }
 
-  /// 中文释义朗读文本：去掉词性缩写（vt./n. 等），多义项合并成一段。
+  /// 词性缩写 → 中文名
+  static const _posNames = {
+    'n': '名词',
+    'v': '动词',
+    'vt': '及物动词',
+    'vi': '不及物动词',
+    'adj': '形容词',
+    'adv': '副词',
+    'prep': '介词',
+    'conj': '连词',
+    'pron': '代词',
+    'art': '冠词',
+    'num': '数词',
+    'int': '感叹词',
+    'abbr': '缩写',
+    'aux': '助动词',
+  };
+
+  /// 中文释义朗读文本：词性缩写转为中文名（如 n → 名词），多义项按句连接。
   String _cnTextToRead(Word w) => w.definition
       .split('\n')
-      .map((line) => line.replaceFirst(
-          RegExp(r'^([a-zA-Z]{1,3}\.(\s*&\s*[a-zA-Z]{1,3}\.)*)\s*'), ''))
+      .map((line) {
+        final m = RegExp(r'^([a-zA-Z]{1,4}(?:\s*&\s*[a-zA-Z]{1,4})*)\.\s*')
+            .firstMatch(line.trim());
+        if (m == null) return line.trim();
+        final posNames = m
+            .group(1)!
+            .split(RegExp(r'&|\s'))
+            .map((p) => _posNames[p.trim().toLowerCase()] ?? p)
+            .where((p) => p.isNotEmpty)
+            .join('、');
+        return '$posNames，${line.trim().substring(m.end).trim()}';
+      })
       .where((t) => t.trim().isNotEmpty)
-      .join('；');
+      .join('。');
 
   Future<void> _sleep(int seconds) async {
     final c = Completer<void>();

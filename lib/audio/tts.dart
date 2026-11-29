@@ -57,6 +57,19 @@ class Tts {
     _engine = TtsEngine.values[saved.clamp(0, TtsEngine.values.length - 1)];
   }
 
+  /// 预绑定系统 TTS 引擎（进入页面时调用），避免首次朗读前需要等待绑定。
+  Future<void> warmUp() async {
+    try {
+      final tts = _systemTts ??= FlutterTts();
+      await tts.setLanguage(_accent == Accent.american ? 'en-US' : 'en-GB');
+      await tts.setSpeechRate(0.45);
+      await tts.setVolume(1.0);
+      await tts.awaitSpeakCompletion(true);
+    } catch (_) {
+      // 预热失败不影响后续使用，真正失败时由系统/Edge 兜底
+    }
+  }
+
   /// 停止当前播放（连续朗读切卡/停止时调用）。
   Future<void> stop() async {
     _gen++;
@@ -73,11 +86,19 @@ class Tts {
   }
 
   /// 朗读中文释义（zh-CN）。
+  /// 朗读前做口语化预处理：省略号等符号转为可读文本。
   Future<bool> speakCn(String text) async {
-    text = text.trim();
+    text = _spokenText(text);
     if (text.isEmpty) return true;
     return _speak(text, 'zh-CN', _cnEdgeVoice);
   }
+
+  /// 朗读文本预处理：省略号等符号转为口语（"把...译为" → "把什么什么译为"）。
+  String _spokenText(String text) => text
+      .replaceAll('……', '什么什么')
+      .replaceAll('...', '什么什么')
+      .replaceAll('…', '什么什么')
+      .trim();
 
   /// 逐字母拼读：a p p l e
   Future<void> spellOut(String word) async {
