@@ -1,6 +1,6 @@
 {
-    "name": "learn_english",
-    "short_name": "learn_english",
+    "name": "学了么",
+    "short_name": "学了么",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

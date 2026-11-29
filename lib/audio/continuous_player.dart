@@ -48,6 +48,8 @@ class ContinuousPlayer {
     _playing = false;
     _gapTimer?.cancel();
     _gapTimer = null;
+    // 停掉进行中的 TTS 合成播放（Edge 音频）
+    await Tts.instance.stop();
     _progress.add(-1);
   }
 

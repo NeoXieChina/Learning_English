@@ -7,7 +7,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'models.dart';
-import 'importers.dart' show cleanDictText;
 
 /// 本地 SQLite 数据库。移动端用 sqflite，桌面端自动切 ffi，
 /// 全部数据实时写入，闪退不丢。
@@ -40,7 +39,7 @@ class Db {
     }
     _db = await openDatabase(
       dbPath,
-      version: 2,
+      version: 3,
       onCreate: _onCreate,
       onUpgrade: (db, oldV, newV) async => _ensureDictTable(db),
     );
@@ -94,13 +93,13 @@ class Db {
   }
 
   Future<void> _ensureDictTable(Database db) async {
+    // 旧版纯文本词典表已废弃，由 dict_json（结构化 JSON）替代
+    await db.execute('DROP TABLE IF EXISTS dict_entries');
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS dict_entries(
-        term TEXT NOT NULL,
-        definition TEXT NOT NULL
+      CREATE TABLE IF NOT EXISTS dict_json(
+        term TEXT PRIMARY KEY,
+        data TEXT NOT NULL
       )''');
-    await db.execute(
-        'CREATE INDEX IF NOT EXISTS idx_dict_term ON dict_entries(term)');
   }
 
   // ---------- 词书 ----------
@@ -230,63 +229,6 @@ class Db {
     ];
   }
 
-  // ---------- 词典（入库，查询走索引） ----------
-
-  /// 批量写入词典条目（导入完成后一次性入库）。
-  Future<void> saveDictEntries(Map<String, String> entries) async {
-    final db = await database;
-    await db.delete('dict_entries'); // 重新导入时清空旧词典
-    await db.transaction((txn) async {
-      final batch = txn.batch();
-      for (final e in entries.entries) {
-        batch.insert('dict_entries', {'term': e.key, 'definition': e.value});
-      }
-      await batch.commit(noResult: true);
-    });
-  }
-
-  Future<int> dictEntryCount() async {
-    final r = await (await database).rawQuery('SELECT COUNT(*) c FROM dict_entries');
-    return (r.first['c'] as int?) ?? 0;
-  }
-
-  /// 查词：term 上有索引，单次查询毫秒级。
-  Future<String?> lookupDict(String term) async {
-    final rows = await (await database).query('dict_entries',
-        where: 'term=?', whereArgs: [term.toLowerCase().trim()], limit: 1);
-    if (rows.isEmpty) return null;
-    return rows.first['definition'] as String?;
-  }
-
-  /// 取前 [limit] 条样例，方便检查词典结构。
-  Future<List<Map<String, String>>> sampleDictEntries(int limit) async {
-    final rows = await (await database)
-        .query('dict_entries', limit: limit, orderBy: 'rowid');
-    return rows
-        .map((m) => {'term': m['term'] as String, 'definition': m['definition'] as String})
-        .toList();
-  }
-
-  /// 清洗已入库的带标记释义（老版本导入的原始 XML/HTML 文本）。
-  /// 返回清洗的条数；没有需要清洗的返回 0，开销极小。
-  Future<int> cleanDictEntriesIfNeeded() async {
-    final db = await database;
-    final rows = await db.query('dict_entries',
-        columns: ['rowid', 'definition'],
-        where: 'definition LIKE ? OR definition LIKE ?',
-        whereArgs: ['%<%', '%&x{%']);
-    var cleaned = 0;
-    for (final r in rows) {
-      final cleanedDef = cleanDictText(r['definition'] as String);
-      if (cleanedDef != r['definition']) {
-        await db.update('dict_entries', {'definition': cleanedDef},
-            where: 'rowid=?', whereArgs: [r['rowid']]);
-        cleaned++;
-      }
-    }
-    return cleaned;
-  }
-
   /// 清空词书、单词与学习统计（保留词典），测试用。
   Future<void> clearStudyData() async {
     final db = await database;
@@ -295,10 +237,47 @@ class Db {
     await db.delete('daystats');
   }
 
-  /// 清空词典条目，测试用。
+  /// 清空结构化词典条目，测试用。
   Future<void> clearDictionary() async {
     final db = await database;
-    await db.delete('dict_entries');
+    await db.delete('dict_json');
+  }
+
+  // ---------- 结构化词典（JSON，词性/释义/例句分开） ----------
+
+  /// 批量写入结构化词典（每行一个词条 JSON），一次性入库。
+  Future<void> saveDictJsonLines(List<String> lines) async {
+    final db = await database;
+    await db.delete('dict_json'); // 重新导入时清空
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final line in lines) {
+        if (line.isEmpty) continue;
+        final j = jsonDecode(line) as Map<String, dynamic>;
+        batch.insert(
+          'dict_json',
+          {'term': (j['term'] as String).toLowerCase(), 'data': line},
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  Future<int> dictJsonCount() async {
+    final r = await (await database).rawQuery('SELECT COUNT(*) c FROM dict_json');
+    return (r.first['c'] as int?) ?? 0;
+  }
+
+  /// 查词：返回该词的结构化 JSON 字符串（词性/释义/例句已分开），无则 null。
+  Future<String?> lookupDictJson(String term) async {
+    final rows = await (await database).query('dict_json',
+        columns: ['data'],
+        where: 'term=?',
+        whereArgs: [term.toLowerCase().trim()],
+        limit: 1);
+    if (rows.isEmpty) return null;
+    return rows.first['data'] as String?;
   }
 
   // ---------- 备份 ----------

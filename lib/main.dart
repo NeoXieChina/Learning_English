@@ -1,11 +1,17 @@
+import 'dart:async';
+
 import 'dart:ui' show ImageFilter;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'audio/tts.dart';
 import 'controllers/app_state.dart';
+import 'data/dict_json.dart';
 import 'ui/books/books_page.dart';
+import 'ui/onboarding/onboarding_page.dart';
 import 'ui/player/player_page.dart';
 import 'ui/settings/settings_page.dart';
 import 'ui/stats/stats_page.dart';
@@ -21,11 +27,28 @@ void main() async {
     systemNavigationBarDividerColor: Colors.transparent,
   ));
   await AppState.instance.load();
-  runApp(const LearnEnglishApp());
+  // 首次启动：导入内置词典 + 预置默认词书
+  await Seed.ensureSeeded();
+  // 首次启动先显示引导页（申请通知权限）；之后启动直接进入并预下载模型
+  final sp = await SharedPreferences.getInstance();
+  final onboarded = sp.getBool('onboardingDone') ?? false;
+  if (onboarded) {
+    unawaited(Tts.instance.preloadKitten(showNotifications: true));
+  }
+  runApp(LearnEnglishApp(showOnboarding: !onboarded));
 }
 
-class LearnEnglishApp extends StatelessWidget {
-  const LearnEnglishApp({super.key});
+class LearnEnglishApp extends StatefulWidget {
+  const LearnEnglishApp({super.key, required this.showOnboarding});
+
+  final bool showOnboarding;
+
+  @override
+  State<LearnEnglishApp> createState() => _LearnEnglishAppState();
+}
+
+class _LearnEnglishAppState extends State<LearnEnglishApp> {
+  late bool _onboarding = widget.showOnboarding;
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +59,9 @@ class LearnEnglishApp extends StatelessWidget {
       theme: _theme(Brightness.light),
       darkTheme: _theme(Brightness.dark),
       themeMode: ThemeMode.system,
-      home: const HomeShell(),
+      home: _onboarding
+          ? OnboardingPage(onFinished: () => setState(() => _onboarding = false))
+          : const HomeShell(),
     );
   }
 

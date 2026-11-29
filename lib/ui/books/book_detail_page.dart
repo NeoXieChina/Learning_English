@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../controllers/app_state.dart';
 import '../../data/db.dart';
+import '../../data/dict_json.dart';
 import '../../data/models.dart';
 
 /// 词书详情：查看/搜索/删除词书里的单词。
@@ -71,26 +72,25 @@ class _BookDetailPageState extends State<BookDetailPage> {
         SnackBar(content: Text('当前学习词书已切换为「${widget.book.name}」')));
   }
 
-  /// 手动添加单词到当前词书：前提是已导入离线词典，释义自动补全。
+  /// 手动添加单词到当前词书：释义由内置结构化词典自动补全。
   Future<void> _addWordManually() async {
     final term = await _askName('输入单词');
     if (term == null || term.trim().isEmpty) return;
     final word = term.trim().toLowerCase();
 
-    final dictCount = await Db.instance.dictEntryCount();
-    if (dictCount == 0) {
-      _toast('请先导入离线词典，手动添加的词会用词典补全释义');
+    final entry = await StructuredDictionary.instance.lookup(word);
+    if (entry == null || entry.senses.isEmpty) {
+      _toast('内置词典中查不到「$word」');
       return;
     }
-    final def = await Db.instance.lookupDict(word);
-    if (def == null || def.isEmpty) {
-      _toast('词典中查不到「$word」，无法补全释义');
-      return;
-    }
+    final sense = entry.senses.first;
+    final ex = sense.examples.isEmpty ? null : sense.examples.first;
     await Db.instance.addWord(Word(
       bookId: widget.book.id!,
       term: word,
-      definition: def,
+      definition: entry.plainDefinition,
+      example: ex?.en ?? '',
+      exampleCn: ex?.cn ?? '',
       createdAt: DateTime.now().millisecondsSinceEpoch,
     ));
     _toast('已添加「$word」并补全释义');

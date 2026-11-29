@@ -1,7 +1,5 @@
 import 'dart:io';
 
-import 'dart:isolate' show Isolate;
-
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -9,7 +7,6 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import '../../audio/tts.dart';
 import '../../controllers/app_state.dart';
 import '../../data/db.dart';
-import '../../data/importers.dart' show parseDictionaryFile, DictImportResult;
 import '../../io/file_io.dart';
 
 /// 设置页：每日上限、发音口音、备份导入导出。
@@ -84,9 +81,10 @@ class _SettingsPageState extends State<SettingsPage> {
         Card(
           child: ListTile(
             leading: const Icon(Icons.menu_book_outlined),
-            title: const Text('导入离线词典'),
-            subtitle: const Text('支持星际词典 tar.bz2/.ifo、dictd .index、ZIM、纯文本'),
-            onTap: _importDictionary,
+            title: const Text('内置词典'),
+            subtitle: const Text('已内置「简明英汉词典」，导入功能暂时停用'),
+            // 暂时停用离线词典导入（已预置 powerword 词典）
+            // onTap: _importDictionary,
           ),
         ),
         const SizedBox(height: 16),
@@ -205,64 +203,6 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (e) {
       _toast('恢复失败：$e');
     }
-  }
-
-  /// 导入离线词典：解析在后台 isolate，入库后打印样例。
-  Future<void> _importDictionary() async {
-    if (kIsWeb) {
-      _toast('网页版请在桌面/手机端导入文件');
-      return;
-    }
-    final f = await FilePicker.pickFile(type: FileType.any);
-    if (f == null || f.path == null) return;
-    final path = f.path!;
-    final isTarBz = path.endsWith('.tar.bz2') || path.endsWith('.tbz2');
-    final extractDir = isTarBz ? await DefaultFileIO().dictsDir() : null;
-
-    // 解析放后台 isolate，弹窗期间 UI 保持可响应
-    _showImportDialog();
-    DictImportResult res;
-    try {
-      res = await Isolate.run(() => parseDictionaryFile(path, extractDir));
-    } catch (e) {
-      if (mounted) Navigator.of(context, rootNavigator: true).pop();
-      _toast('导入失败：$e');
-      return;
-    }
-    if (mounted) Navigator.of(context, rootNavigator: true).pop();
-    // 入库：批量事务在原生线程执行
-    await Db.instance.saveDictEntries(res.entries);
-    if (!isTarBz) await DefaultFileIO().copyToDicts(path);
-    await _printDictSamples();
-    _toast('词典导入成功，共 ${res.count} 条，已入库');
-  }
-
-  void _showImportDialog() {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => const AlertDialog(
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 16),
-            Text('正在导入词典…'),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 打印几条词典样例，方便检查词条结构。
-  Future<void> _printDictSamples() async {
-    final samples = await Db.instance.sampleDictEntries(5);
-    debugPrint('===== 词典样例（前 5 条）=====');
-    for (final s in samples) {
-      final def = s['definition']!.replaceAll('\n', ' ⏎ ');
-      debugPrint('${s["term"]} => ${def.length > 80 ? "${def.substring(0, 80)}…" : def}');
-    }
-    debugPrint('===== 共 ${await Db.instance.dictEntryCount()} 条 =====');
   }
 
   void _toast(String msg) {

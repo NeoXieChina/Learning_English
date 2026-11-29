@@ -45,12 +45,19 @@ dependencies:
   just_audio: ^0.9.40
   audio_service: ^0.18.15
   flutter_tts: ^4.0.2
+  # TTS 首选：KittenTTS 离线本地合成；其次 Edge 在线神经语音；系统 TTS 兜底
+  kittentts: ^0.1.0
+  # TTS 在线方案：微软 Edge 在线神经语音（系统 TTS 兜底）
+  flutter_edge_tts: ^0.0.2
   # 图表
   fl_chart: ^0.69.0
+  flutter_local_notifications: ^23.0.3
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+
+  flutter_launcher_icons: ^0.14.4
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
@@ -70,6 +77,9 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  assets:
+    - assets/dict/dict.jsonl
+
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg
@@ -80,6 +90,19 @@ flutter:
 
   # For details regarding adding assets from package dependencies, see
   # https://flutter.dev/to/asset-from-package
+
+flutter_launcher_icons:
+  image_path: "assets/icon/logo.jpeg"
+  android: true
+  ios: true
+  remove_alpha_ios: true
+  macos:
+    generate: true
+  windows:
+    generate: true
+    image_path: "assets/icon/logo.jpeg"
+  web:
+    generate: true
 
   # To add custom fonts to your application, add a fonts section here,
   # in this "flutter" section. Each entry in this list should have a

@@ -16,7 +16,7 @@ class StudyPage extends StatefulWidget {
   State<StudyPage> createState() => _StudyPageState();
 }
 
-class _StudyPageState extends State<StudyPage> with SingleTickerProviderStateMixin {
+class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   StudySession? _session;
   bool _loading = true;
   int _mode = 0;
@@ -30,6 +30,17 @@ class _StudyPageState extends State<StudyPage> with SingleTickerProviderStateMix
     vsync: this,
     duration: const Duration(milliseconds: 500),
   );
+  // 滑动飞出动画：左/右滑切卡时卡片飞出屏幕
+  late final AnimationController _slideCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 250),
+  );
+  // 手指拖拽的横向偏移（跟手），正=右滑，负=左滑
+  double _dragX = 0;
+  // 飞出方向：1 右滑记得，-1 左滑忘了
+  int _slideDir = 1;
+  // 防重入：上一次提交/切卡未完成前忽略新的滑动与自评
+  bool _advancing = false;
   // 选择题状态
   List<List<String>> _quizOptions = [];
   int? _picked;
@@ -96,20 +107,26 @@ class _StudyPageState extends State<StudyPage> with SingleTickerProviderStateMix
   }
 
   Future<void> _nextCard(int quality) async {
+    if (_advancing) return; // 防重入：避免连续滑动跳过多张卡
+    _advancing = true;
     final s = _session!;
-    await submitReview(s.current, isNew: s.currentIsNew, quality: quality);
-    s.advance();
-    // 复位翻转动画，让下一张从正面开始
-    _flipCtrl
-      ..stop()
-      ..value = 0;
-    setState(() {
-      _flipped = false;
-      _picked = null;
-      _spellRevealed = false;
-      _spellCtrl.clear();
-    });
-    if (s.done) await _start();
+    try {
+      await submitReview(s.current, isNew: s.currentIsNew, quality: quality);
+      s.advance();
+      // 复位翻转动画，让下一张从正面开始
+      _flipCtrl
+        ..stop()
+        ..value = 0;
+      setState(() {
+        _flipped = false;
+        _picked = null;
+        _spellRevealed = false;
+        _spellCtrl.clear();
+      });
+      if (s.done) await _start();
+    } finally {
+      _advancing = false;
+    }
   }
 
   void _switchMode(int m) {
@@ -220,31 +237,64 @@ class _StudyPageState extends State<StudyPage> with SingleTickerProviderStateMix
     final w = s.current;
     return GestureDetector(
       onTap: _flip,
+      // 跟手拖拽 + 松手判定：右滑=记得，左滑=忘了
+      onHorizontalDragUpdate: (d) => setState(() => _dragX += d.delta.dx),
+      onHorizontalDragEnd: (d) {
+        final v = d.primaryVelocity ?? 0;
+        if (v > 120 || _dragX > 80) {
+          _slideOut(1, 3); // 右滑：记得
+        } else if (v < -120 || _dragX < -80) {
+          _slideOut(-1, 0); // 左滑：忘了
+        } else {
+          setState(() => _dragX = 0); // 回弹
+        }
+      },
       // 整卡连续旋转 180°：前 90° 显示正面并转走，后 90° 显示背面（镜像矫正）转正
       child: AnimatedBuilder(
-        animation: _flipCtrl,
+        animation: Listenable.merge([_flipCtrl, _slideCtrl]),
         builder: (context, _) {
           final t = Curves.easeInOut.transform(_flipCtrl.value);
           final angle = t * math.pi;
           // 90° 前是正面，90° 后是背面
           final showBack = _flipCtrl.value >= 0.5;
-          return Transform(
-            alignment: Alignment.center,
-            transform: Matrix4.identity()
-              ..setEntry(3, 2, 0.001)
-              ..rotateY(angle),
-            child: showBack
-                ? Transform(
-                    // 背面已旋转超过 90°，镜像翻回让文字正向可读
-                    alignment: Alignment.center,
-                    transform: Matrix4.identity()..rotateY(math.pi),
-                    child: _buildCard(theme, w, flipped: true),
-                  )
-                : _buildCard(theme, w, flipped: false),
+          // 滑动飞出：位移 + 轻微旋转
+          final slideT = Curves.easeIn.transform(_slideCtrl.value);
+          final dx = _dragX + _slideDir * slideT * 480;
+          final rot = _dragX / 480 + _slideDir * slideT * 0.3;
+          return Transform.translate(
+            offset: Offset(dx, 0),
+            child: Transform.rotate(
+              angle: rot,
+              child: Transform(
+                alignment: Alignment.center,
+                transform: Matrix4.identity()
+                  ..setEntry(3, 2, 0.001)
+                  ..rotateY(angle),
+                child: showBack
+                    ? Transform(
+                        // 背面已旋转超过 90°，镜像翻回让文字正向可读
+                        alignment: Alignment.center,
+                        transform: Matrix4.identity()..rotateY(math.pi),
+                        child: _buildCard(theme, w, flipped: true),
+                      )
+                    : _buildCard(theme, w, flipped: false),
+              ),
+            ),
           );
         },
       ),
     );
+  }
+
+  /// 滑动飞出：方向 dir（1 右/-1 左），quality 为对应自评分，飞出后进下一张
+  Future<void> _slideOut(int dir, int quality) async {
+    if (_slideCtrl.isAnimating) return;
+    setState(() => _slideDir = dir);
+    await _slideCtrl.forward(from: 0);
+    _dragX = 0;
+    await _nextCard(quality);
+    // 归零飞出动画，让新卡从原位显示
+    setState(() => _slideCtrl.value = 0);
   }
 
   Widget _buildCard(ThemeData theme, Word w, {required bool flipped}) {
@@ -332,14 +382,35 @@ class _StudyPageState extends State<StudyPage> with SingleTickerProviderStateMix
             child: Center(
               child: SingleChildScrollView(
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(w.definition,
-                        style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
+                        style: theme.textTheme.bodyLarge, textAlign: TextAlign.left),
                     if (w.example.isNotEmpty) ...[
-                      const SizedBox(height: 16),
-                      Text(w.example, style: theme.textTheme.bodyMedium, textAlign: TextAlign.center),
-                      if (w.exampleCn.isNotEmpty)
-                        Text(w.exampleCn, style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
+                      const SizedBox(height: 20),
+                      // 例句独立分块，与释义区分开
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(w.example,
+                                style: theme.textTheme.bodyMedium!
+                                    .copyWith(fontSize: 16, color: theme.colorScheme.onSurface),
+                                textAlign: TextAlign.left),
+                            if (w.exampleCn.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Text(w.exampleCn,
+                                  style: theme.textTheme.bodySmall!
+                                      .copyWith(fontSize: 14, color: theme.colorScheme.onSurfaceVariant),
+                                  textAlign: TextAlign.left),
+                            ],
+                          ],
+                        ),
+                      ),
                     ],
                   ],
                 ),
@@ -368,7 +439,7 @@ class _StudyPageState extends State<StudyPage> with SingleTickerProviderStateMix
                   child: Column(
                     children: [
                       Text(w.definition,
-                          style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
+                          style: theme.textTheme.bodyLarge, textAlign: TextAlign.left),
                       const SizedBox(height: 8),
                       Text('选出对应的单词', style: theme.textTheme.bodySmall),
                     ],
@@ -431,7 +502,7 @@ class _StudyPageState extends State<StudyPage> with SingleTickerProviderStateMix
               child: Center(
                 child: SingleChildScrollView(
                   child: Text(w.definition,
-                      style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
+                      style: theme.textTheme.bodyLarge, textAlign: TextAlign.left),
                 ),
               ),
             ),
