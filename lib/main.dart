@@ -103,7 +103,7 @@ class _LearnEnglishAppState extends State<LearnEnglishApp> {
       useMaterial3: true,
       // 界面背景色统一跟随设置（默认木白）
       scaffoldBackgroundColor: Color(AppState.instance.bgColorValue),
-      fontFamily: null,
+      fontFamily: 'SourceHanSerifCN',
       // 按钮与开关统一 fitness 蓝色系
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) =>
@@ -131,6 +131,7 @@ class _LearnEnglishAppState extends State<LearnEnglishApp> {
           .apply(
             bodyColor: onSurface,
             displayColor: onSurface,
+            fontFamily: 'SourceHanSerifCN',
           )
           .copyWith(
             titleMedium: const TextStyle(fontSize: 20, letterSpacing: 0.18),
