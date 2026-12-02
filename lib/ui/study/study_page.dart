@@ -189,26 +189,20 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
       child: Column(
       children: [
-        // 进度条 + 模式切换
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: LinearProgressIndicator(value: s.index / s.total),
-              ),
-              const SizedBox(width: 12),
-              SegmentedButton<int>(
-                segments: const [
-                  ButtonSegment(value: 0, label: Text('翻卡')),
-                  ButtonSegment(value: 1, label: Text('选择')),
-                  ButtonSegment(value: 2, label: Text('拼写')),
-                ],
-                selected: {_mode},
-                onSelectionChanged: (m) => _switchMode(m.first),
-              ),
-            ],
-          ),
+        // 浏览器式进度条：贴顶通栏细条
+        LinearProgressIndicator(
+          value: s.total == 0 ? 0 : s.index / s.total,
+          minHeight: 3,
+          backgroundColor:
+              theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        ),
+        // 页签：翻卡 / 选择 / 拼写
+        Row(
+          children: [
+            _modeTab(theme, '翻卡', 0),
+            _modeTab(theme, '选择', 1),
+            _modeTab(theme, '拼写', 2),
+          ],
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -221,11 +215,42 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
         ),
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             child: _buildBody(theme, s),
           ),
         ),
       ],
+      ),
+    );
+  }
+
+  /// 页签：浏览器标签样式，三签平分屏幕宽度，选中页签与下方内容区相连
+  Widget _modeTab(ThemeData theme, String label, int value) {
+    final selected = _mode == value;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => _switchMode(value),
+        child: Container(
+          height: 40,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected
+                ? Colors.white
+                : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+            borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(12), topRight: Radius.circular(12)),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+              color: selected
+                  ? theme.colorScheme.onSurface
+                  : theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
       ),
     );
   }

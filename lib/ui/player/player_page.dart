@@ -365,7 +365,9 @@ class _PlayerPageState extends State<PlayerPage> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => Padding(
-          padding: const EdgeInsets.all(16),
+          // 底部留出安全区距离，避免内容贴到手势条
+          padding: EdgeInsets.fromLTRB(
+              16, 16, 16, 16 + MediaQuery.of(ctx).padding.bottom),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,

@@ -19,12 +19,15 @@ import 'ui/study/study_page.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 沉浸式：边缘到边缘绘制，系统栏透明
+  // 沉浸式：边缘到边缘绘制，系统栏透明；浅色背景下图标用深色
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.dark,
+    statusBarBrightness: Brightness.light,
     systemNavigationBarColor: Colors.transparent,
     systemNavigationBarDividerColor: Colors.transparent,
+    systemNavigationBarIconBrightness: Brightness.dark,
   ));
   await AppState.instance.load();
   // 首次启动：导入内置词典 + 预置默认词书
@@ -153,6 +156,19 @@ class _LearnEnglishAppState extends State<LearnEnglishApp> {
             ? Colors.white
             : scheme.surfaceContainerHighest.withValues(alpha: 0.4),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      // 透明 AppBar 不改变系统栏图标亮度，保持深色
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        systemOverlayStyle: SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.dark,
+          statusBarBrightness: Brightness.light,
+          systemNavigationBarColor: Colors.transparent,
+          systemNavigationBarDividerColor: Colors.transparent,
+          systemNavigationBarIconBrightness: Brightness.dark,
+        ),
       ),
     );
   }
