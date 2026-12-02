@@ -432,19 +432,14 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
         padding: const EdgeInsets.all(24),
         child: Column(
           children: [
-            // 题目释义：占满剩余空间，超长时可滚动
+            // 提示语：固定在卡片头部，不随释义滚动
+            Text('选出对应的单词', style: theme.textTheme.bodySmall),
+            const SizedBox(height: 8),
+            // 题目释义：占满剩余空间，超长时可滚动，从顶部开始排
             Expanded(
-              child: Center(
-                child: SingleChildScrollView(
-                  child: Column(
-                    children: [
-                      Text(w.definition,
-                          style: theme.textTheme.bodyLarge, textAlign: TextAlign.left),
-                      const SizedBox(height: 8),
-                      Text('选出对应的单词', style: theme.textTheme.bodySmall),
-                    ],
-                  ),
-                ),
+              child: SingleChildScrollView(
+                child: Text(w.definition,
+                    style: theme.textTheme.bodyLarge, textAlign: TextAlign.left),
               ),
             ),
             const SizedBox(height: 16),
