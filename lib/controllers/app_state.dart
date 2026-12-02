@@ -18,6 +18,7 @@ class AppState extends ChangeNotifier {
   int dailyReviewLimit = 100; // 每日复习上限
   int studyModeIndex = 0; // 0 翻卡 1 选择题 2 拼写
   int currentBookId = -1;
+  int bgColorValue = 0xFFF5F1E8; // 界面背景色，默认木白
 
   Future<void> load() async {
     final sp = await SharedPreferences.getInstance();
@@ -25,6 +26,7 @@ class AppState extends ChangeNotifier {
     dailyReviewLimit = sp.getInt('dailyReviewLimit') ?? 100;
     studyModeIndex = sp.getInt('studyModeIndex') ?? 0;
     currentBookId = sp.getInt('currentBookId') ?? -1;
+    bgColorValue = sp.getInt('bgColorValue') ?? 0xFFF5F1E8;
   }
 
   Future<void> save() async {
@@ -33,6 +35,7 @@ class AppState extends ChangeNotifier {
     await sp.setInt('dailyReviewLimit', dailyReviewLimit);
     await sp.setInt('studyModeIndex', studyModeIndex);
     await sp.setInt('currentBookId', currentBookId);
+    await sp.setInt('bgColorValue', bgColorValue);
   }
 
   static String todayKey() {

@@ -50,6 +50,21 @@ class _LearnEnglishAppState extends State<LearnEnglishApp> {
   late bool _onboarding = widget.showOnboarding;
 
   @override
+  void initState() {
+    super.initState();
+    // 设置页修改界面颜色后，主题随之重建
+    AppState.instance.addListener(_onSettingsChanged);
+  }
+
+  @override
+  void dispose() {
+    AppState.instance.removeListener(_onSettingsChanged);
+    super.dispose();
+  }
+
+  void _onSettingsChanged() => setState(() {});
+
+  @override
   Widget build(BuildContext context) {
     // 跟随系统深浅色；字号整体偏大、极简干净
     return MaterialApp(
@@ -65,27 +80,77 @@ class _LearnEnglishAppState extends State<LearnEnglishApp> {
   }
 
   ThemeData _theme(Brightness b) {
+    // 暖色系：与木白背景配套的赤陶棕/琥珀
     final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF4A6AAB),
+      seedColor: const Color(0xFFB5651D),
       brightness: b,
     );
+    // 浅色模式用暖棕文字体系
+    final onSurface =
+        b == Brightness.light ? const Color(0xFF4E342E) : scheme.onSurface;
+    final onSurfaceVariant = b == Brightness.light
+        ? const Color(0xFF6D4C41)
+        : scheme.onSurfaceVariant;
+    final adjusted = scheme.copyWith(
+      onSurface: onSurface,
+      onSurfaceVariant: onSurfaceVariant,
+    );
+    // fitness_app 交互色：暖琥珀
+    final actionColor =
+        b == Brightness.light ? const Color(0xFFB5651D) : scheme.primary;
     return ThemeData(
-      colorScheme: scheme,
+      colorScheme: adjusted.copyWith(primary: actionColor),
       useMaterial3: true,
+      // 界面背景色统一跟随设置（默认木白）
+      scaffoldBackgroundColor: Color(AppState.instance.bgColorValue),
       fontFamily: null,
+      // 按钮与开关统一 fitness 蓝色系
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected) ? Colors.white : null),
+        trackColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected)
+                ? actionColor
+                : null),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: actionColor,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          selectedBackgroundColor: actionColor.withValues(alpha: 0.15),
+          selectedForegroundColor: actionColor,
+        ),
+      ),
       textTheme: Typography.material2021(platform: defaultTargetPlatform)
           .englishLike
-          .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface)
+          .apply(
+            bodyColor: onSurface,
+            displayColor: onSurface,
+          )
           .copyWith(
-            titleMedium: const TextStyle(fontSize: 20),
-            titleLarge: const TextStyle(fontSize: 24),
-            displayMedium: const TextStyle(fontSize: 48, fontWeight: FontWeight.w600),
-            bodyMedium: const TextStyle(fontSize: 18),
-            bodySmall: const TextStyle(fontSize: 15),
+            titleMedium: const TextStyle(fontSize: 20, letterSpacing: 0.18),
+            titleLarge: const TextStyle(fontSize: 24, letterSpacing: 0.27),
+            displayMedium: TextStyle(
+                fontSize: 48,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.4,
+                color: onSurface),
+            bodyMedium: const TextStyle(fontSize: 18, letterSpacing: 0.2),
+            bodySmall: TextStyle(
+                fontSize: 15, letterSpacing: 0.1, color: onSurfaceVariant),
           ),
       cardTheme: CardThemeData(
-        elevation: 0,
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        // fitness_app 风格：白卡 + 柔和投影（浅色）；深色维持半透明
+        elevation: b == Brightness.light ? 2 : 0,
+        shadowColor: const Color(0xFF3A5160).withValues(alpha: 0.2),
+        color: b == Brightness.light
+            ? Colors.white
+            : scheme.surfaceContainerHighest.withValues(alpha: 0.4),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
     );

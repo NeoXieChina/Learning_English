@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/staggered_item.dart';
 import 'book_detail_page.dart';
 import '../../data/db.dart';
 import '../../data/models.dart';
@@ -12,13 +13,19 @@ class BooksPage extends StatefulWidget {
   State<BooksPage> createState() => _BooksPageState();
 }
 
-class _BooksPageState extends State<BooksPage> {
+class _BooksPageState extends State<BooksPage>
+    with SingleTickerProviderStateMixin {
   List<Book> _books = [];
   Map<int, int> _counts = {};
+
+  // 错峰入场动画
+  late final AnimationController _stagger = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 900));
 
   @override
   void initState() {
     super.initState();
+    _stagger.forward();
     _load();
   }
 
@@ -64,42 +71,52 @@ class _BooksPageState extends State<BooksPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
+      appBar: AppBar(
+        title: const Text('词书'),
+        backgroundColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+      ),
       body: _books.isEmpty
           ? Center(child: Text('还没有词书，点右上角新建', style: theme.textTheme.titleMedium))
           : ListView(
               padding: EdgeInsets.fromLTRB(
                   16, 16, 16, 16 + MediaQuery.of(context).padding.bottom),
               children: [
-                for (final b in _books)
-                  Card(
-                    child: ListTile(
-                      title: Text(b.name, style: const TextStyle(fontSize: 20)),
-                      subtitle: Text('${_counts[b.id] ?? 0} 词'),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // 导入词库入口暂时停用（已预置默认词书）
-                          IconButton(
-                            icon: const Icon(Icons.file_upload_outlined),
-                            tooltip: '导入词库（暂时停用）',
-                            onPressed: null,
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed: () async {
-                              await Db.instance.deleteBook(b.id!);
-                              await _load();
-                            },
-                          ),
-                        ],
+                for (var i = 0; i < _books.length; i++)
+                  StaggeredItem(
+                    controller: _stagger,
+                    index: i.clamp(0, 5),
+                    child: Card(
+                      child: ListTile(
+                        title: Text(_books[i].name,
+                            style: const TextStyle(fontSize: 20)),
+                        subtitle: Text('${_counts[_books[i].id] ?? 0} 词'),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // 导入词库入口暂时停用（已预置默认词书）
+                            IconButton(
+                              icon: const Icon(Icons.file_upload_outlined),
+                              tooltip: '导入词库（暂时停用）',
+                              onPressed: null,
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline),
+                              onPressed: () async {
+                                await Db.instance.deleteBook(_books[i].id!);
+                                await _load();
+                              },
+                            ),
+                          ],
+                        ),
+                        onTap: () async {
+                          // 进入词书详情：查看/搜索/删除单词
+                          await Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => BookDetailPage(book: _books[i]),
+                          ));
+                          await _load();
+                        },
                       ),
-                      onTap: () async {
-                        // 进入词书详情：查看/搜索/删除单词
-                        await Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => BookDetailPage(book: b),
-                        ));
-                        await _load();
-                      },
                     ),
                   ),
               ],

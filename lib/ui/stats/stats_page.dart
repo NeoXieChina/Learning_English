@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../controllers/app_state.dart';
 import '../../data/db.dart';
 import '../../data/models.dart';
+import '../widgets/staggered_item.dart';
+import '../widgets/title_view.dart';
 
 /// 数据统计：总览卡片、每日背词量柱状图、每周趋势折线、正确率曲线、掌握程度环形图。
 class StatsPage extends StatefulWidget {
@@ -13,7 +15,8 @@ class StatsPage extends StatefulWidget {
   State<StatsPage> createState() => _StatsPageState();
 }
 
-class _StatsPageState extends State<StatsPage> {
+class _StatsPageState extends State<StatsPage>
+    with SingleTickerProviderStateMixin {
   List<DayStat> _stats = [];
   List<MasteryBucket> _mastery = [];
   int _totalWords = 0;
@@ -21,9 +24,14 @@ class _StatsPageState extends State<StatsPage> {
   int _todayReview = 0;
   int _streak = 0;
 
+  // 错峰入场动画（参考 fitness_app 模板）
+  late final AnimationController _stagger = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 900));
+
   @override
   void initState() {
     super.initState();
+    _stagger.forward();
     _load();
   }
 
@@ -42,6 +50,7 @@ class _StatsPageState extends State<StatsPage> {
       _todayReview = todayReview;
       _streak = streak;
     });
+    _stagger.forward(from: 0);
   }
 
   String _fmt(DateTime d) =>
@@ -62,7 +71,16 @@ class _StatsPageState extends State<StatsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          title: const Text('统计'),
+          backgroundColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+        ),
+        body: _body(context),
+      );
+
+  Widget _body(BuildContext context) {
     final theme = Theme.of(context);
     if (_stats.isEmpty && _totalWords == 0) {
       return Center(
@@ -71,7 +89,7 @@ class _StatsPageState extends State<StatsPage> {
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.of(context).padding.bottom),
       children: [
-        Row(
+        _staggered(0, Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _overviewCard(theme, '累计词数', '$_totalWords'),
@@ -80,15 +98,42 @@ class _StatsPageState extends State<StatsPage> {
             const SizedBox(width: 8),
             _overviewCard(theme, '连续学习', '$_streak 天'),
           ],
-        ),
-        const SizedBox(height: 16),
-        _chartCard(theme, '每日背词量（近 30 天）', _dailyBar(theme)),
-        _chartCard(theme, '每周趋势（新学+复习折线）', _trendLine(theme)),
-        _chartCard(theme, '正确率变化', _accuracyLine(theme)),
-        _chartCard(theme, '掌握程度分布', _masteryPie(theme)),
+        )),
+        _staggered(1, Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const TitleView(titleTxt: '每日背词量', subTxt: '近 30 天'),
+            _chartCard(theme, _dailyBar(theme)),
+          ],
+        )),
+        _staggered(2, Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const TitleView(titleTxt: '每周趋势', subTxt: '新学 + 复习折线'),
+            _chartCard(theme, _trendLine(theme)),
+          ],
+        )),
+        _staggered(3, Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const TitleView(titleTxt: '正确率变化', subTxt: '近 30 天'),
+            _chartCard(theme, _accuracyLine(theme)),
+          ],
+        )),
+        _staggered(4, Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const TitleView(titleTxt: '掌握程度分布', subTxt: '按熟练度分组'),
+            _chartCard(theme, _masteryPie(theme)),
+          ],
+        )),
       ],
     );
   }
+
+  /// 错峰入场：淡入 + 上滑（fastOutSlowIn 曲线）。
+  Widget _staggered(int index, Widget child) =>
+      StaggeredItem(controller: _stagger, index: index, child: child);
 
   Widget _overviewCard(ThemeData theme, String title, String value) {
     return Expanded(
@@ -107,19 +152,12 @@ class _StatsPageState extends State<StatsPage> {
     );
   }
 
-  Widget _chartCard(ThemeData theme, String title, Widget chart) {
+  Widget _chartCard(ThemeData theme, Widget chart) {
     return Card(
       margin: const EdgeInsets.only(bottom: 16),
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: theme.textTheme.titleMedium),
-            const SizedBox(height: 16),
-            SizedBox(height: 220, child: chart),
-          ],
-        ),
+        child: SizedBox(height: 220, child: chart),
       ),
     );
   }

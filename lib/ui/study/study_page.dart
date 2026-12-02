@@ -149,7 +149,16 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          title: const Text('学习'),
+          backgroundColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+        ),
+        body: _body(context),
+      );
+
+  Widget _body(BuildContext context) {
     final theme = Theme.of(context);
     if (_loading) {
       return const Center(child: CircularProgressIndicator());

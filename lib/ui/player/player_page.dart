@@ -1,10 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../audio/continuous_player.dart';
@@ -12,9 +8,9 @@ import '../../audio/tts.dart';
 import '../../data/db.dart';
 import '../../data/models.dart';
 
-/// 连续朗读页面：超大字号显示当前单词、自定义背景、进度显示。
+/// 连续朗读页面：超大字号显示当前单词、进度显示。
 /// 支持左右滑动/上一首下一首切换单词（仅定位，不自动播放），
-/// 菜单可切换词书、选择起始单词。
+/// 菜单可切换词书、选择起始单词。界面颜色跟随全局设置。
 class PlayerPage extends StatefulWidget {
   const PlayerPage({super.key});
 
@@ -29,9 +25,6 @@ class _PlayerPageState extends State<PlayerPage> {
   StreamSubscription<int>? _sub;
   List<Book> _books = [];
   int _bookId = -1;
-
-  Color _bgColor = Colors.black;
-  String? _bgImagePath;
   // 播放顺序：0 顺序循环 / 1 乱序循环 / 2 单次
   int _orderMode = 0;
 
@@ -51,6 +44,11 @@ class _PlayerPageState extends State<PlayerPage> {
   Future<void> _load() async {
     final sp = await SharedPreferences.getInstance();
     _orderMode = sp.getInt('playerOrderMode') ?? 0;
+    final p = ContinuousPlayer.instance;
+    p.mode = sp.getInt('playerMode') ?? p.mode;
+    p.repeatsPerWord = sp.getInt('playerRepeats') ?? p.repeatsPerWord;
+    p.gapSeconds = sp.getInt('playerGap') ?? p.gapSeconds;
+    p.loop = sp.getBool('playerLoop') ?? p.loop;
     _books = await Db.instance.books();
     if (_books.isEmpty) {
       setState(() {
@@ -117,7 +115,58 @@ class _PlayerPageState extends State<PlayerPage> {
     setState(() => _orderMode = (_orderMode + 1) % 3);
     final sp = await SharedPreferences.getInstance();
     await sp.setInt('playerOrderMode', _orderMode);
-    if (_playing) await ContinuousPlayer.instance.stop();
+    if (_playing) ContinuousPlayer.instance.stop();
+  }
+
+  /// 快捷设置：模式 / 每词重复 / 词间间隔 / 循环，点击即改并持久化。
+  void _setQuick(VoidCallback update) {
+    setState(update);
+    final p = ContinuousPlayer.instance;
+    unawaited(SharedPreferences.getInstance().then((sp) {
+      sp.setInt('playerMode', p.mode);
+      sp.setInt('playerRepeats', p.repeatsPerWord);
+      sp.setInt('playerGap', p.gapSeconds);
+      sp.setBool('playerLoop', p.loop);
+    }));
+  }
+
+  Widget _quickSettings() {
+    final p = ContinuousPlayer.instance;
+    // 模式名统一三字宽（两字用加号补足），按钮大小不变
+    const modeLabels = ['纯英文', '中+英', '英拼中'];
+    const gap = SizedBox(width: 12);
+    OutlinedButton quickButton(String label, VoidCallback onPressed) {
+      return OutlinedButton(
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(64, 44),
+          padding: EdgeInsets.zero,
+          // 黑底白字
+          backgroundColor: const Color(0xFF213333),
+          foregroundColor: Colors.white,
+          side: BorderSide.none,
+          textStyle: const TextStyle(
+              fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 0),
+        ),
+        child: Text(label),
+      );
+    }
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        quickButton(
+            modeLabels[p.mode], () => _setQuick(() => p.mode = (p.mode + 1) % 3)),
+        gap,
+        quickButton(
+            '×${p.repeatsPerWord}',
+            () =>
+                _setQuick(() => p.repeatsPerWord = p.repeatsPerWord % 5 + 1)),
+        gap,
+        quickButton('间隔${p.gapSeconds}秒',
+            () => _setQuick(() => p.gapSeconds = (p.gapSeconds + 1) % 11)),
+      ],
+    );
   }
 
   /// 菜单：切换词书、选择起始单词
@@ -139,7 +188,6 @@ class _PlayerPageState extends State<PlayerPage> {
                   dense: true,
                   leading: const Icon(Icons.menu_book_outlined),
                   title: Text(b.name),
-                  subtitle: null,
                   trailing: _bookId == b.id ? const Icon(Icons.check) : null,
                   onTap: () async {
                     await _loadBook(b.id!);
@@ -178,173 +226,136 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  Future<void> _pickBackground() async {
-    if (kIsWeb) return;
-    final f = await FilePicker.pickFile(type: FileType.image);
-    if (f != null && f.path != null) {
-      setState(() => _bgImagePath = f.path);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final w = _index < _words.length ? _words[_index] : null;
-    // 前景色按背景亮度取：深底用白、浅底用黑；背景图强制白字（底部有暗色叠层）
-    final bool hasImage = _bgImagePath != null && !kIsWeb && File(_bgImagePath!).existsSync();
-    final bool darkBg = hasImage || _bgColor.computeLuminance() < 0.5;
-    final Color fg = darkBg ? Colors.white : Colors.black87;
-    final Color fgDim = darkBg ? Colors.white70 : Colors.black54;
-    // 整个界面都可左右滑动切换单词（不限于文字区域）
-    Widget body = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onHorizontalDragEnd: (d) {
-        final v = d.primaryVelocity ?? 0;
-        if (v < -120) {
-          _switchTo(_index + 1); // 左滑：下一个
-        } else if (v > 120) {
-          _switchTo(_index - 1); // 右滑：上一个
-        }
-      },
-      child: Column(
-        children: [
-          // 单词与释义：占满剩余空间，超长时可上下滚动
-          Expanded(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    // 占满整行宽度再居中，避免被长释义带偏成左对齐
-                    SizedBox(
-                      width: double.infinity,
-                      child: Text(
-                        w?.term ?? '暂无词库',
-                        style: TextStyle(
-                          fontSize: 64,
-                          fontWeight: FontWeight.bold,
-                          color: fg,
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('连续朗读'),
+        // 背景与其他页面统一：透明标题栏，直接透出主题背景色
+        backgroundColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: '朗读设置',
+            onPressed: () => _showSettings(context),
+          ),
+        ],
+      ),
+      body: GestureDetector(
+        // 整个界面都可左右滑动切换单词（不限于文字区域）
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragEnd: (d) {
+          final v = d.primaryVelocity ?? 0;
+          if (v < -120) {
+            _switchTo(_index + 1); // 左滑：下一个
+          } else if (v > 120) {
+            _switchTo(_index - 1); // 右滑：上一个
+          }
+        },
+        child: Column(
+          children: [
+            // 单词与释义：占满剩余空间，超长时可上下滚动
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      // 占满整行宽度再居中，避免被长释义带偏成左对齐
+                      SizedBox(
+                        width: double.infinity,
+                        child: Text(
+                          w?.term ?? '暂无词库',
+                          style: TextStyle(
+                            fontSize: 64,
+                            fontWeight: FontWeight.bold,
+                            color: scheme.onSurface,
+                          ),
+                          textAlign: TextAlign.center,
                         ),
-                        textAlign: TextAlign.center,
                       ),
-                    ),
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      width: double.infinity,
-                      child: Text(
-                        w?.definition ?? '',
-                        style: TextStyle(fontSize: 16, color: fg.withValues(alpha: 0.9)),
-                        textAlign: TextAlign.left,
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        child: Text(
+                          w?.definition ?? '',
+                          style: TextStyle(
+                            fontSize: 16,
+                            color: scheme.onSurface.withValues(alpha: 0.9),
+                          ),
+                          textAlign: TextAlign.left,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          // 进度与播放控制：固定在底部
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Text(
-              _words.isEmpty ? '' : '${_index + 1} / ${_words.length}',
-              style: TextStyle(fontSize: 18, color: fgDim),
+            // 进度与播放控制：固定在底部
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Text(
+                _words.isEmpty ? '' : '${_index + 1} / ${_words.length}',
+                style: TextStyle(fontSize: 18, color: scheme.onSurfaceVariant),
+              ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 24),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                // 播放顺序：顺序循环 / 乱序循环 / 单次
-                IconButton(
-                  icon: Icon(
-                    _orderMode == 1
-                        ? Icons.shuffle
+            // 快捷设置：模式 / 每词重复 / 词间间隔 / 循环，点一下就改
+            _quickSettings(),
+            Padding(
+              // 避开底部悬浮 tab 栏（60 高 + 12 间距）+ 系统手势条
+              padding: EdgeInsets.only(
+                  bottom: MediaQuery.paddingOf(context).bottom + 88),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  // 播放顺序：顺序循环 / 乱序循环 / 单次
+                  IconButton(
+                    icon: Icon(
+                      _orderMode == 1
+                          ? Icons.shuffle
+                          : _orderMode == 2
+                              ? Icons.looks_one_outlined
+                              : Icons.repeat,
+                      size: 28,
+                    ),
+                    tooltip: _orderMode == 1
+                        ? '乱序循环'
                         : _orderMode == 2
-                            ? Icons.looks_one_outlined
-                            : Icons.repeat,
-                    color: fg,
-                    size: 28,
+                            ? '单次'
+                            : '顺序循环',
+                    onPressed: _cycleOrder,
                   ),
-                  tooltip: _orderMode == 1
-                      ? '乱序循环'
-                      : _orderMode == 2
-                          ? '单次'
-                          : '顺序循环',
-                  onPressed: _cycleOrder,
-                ),
-                IconButton(
-                  icon: Icon(Icons.skip_previous, color: fg, size: 40),
-                  onPressed: () => _switchTo(_index - 1),
-                ),
-                const SizedBox(width: 24),
-                FloatingActionButton.large(
-                  onPressed: _toggle,
-                  child: Icon(_playing ? Icons.pause : Icons.play_arrow, size: 48),
-                ),
-                const SizedBox(width: 24),
-                IconButton(
-                  icon: Icon(Icons.skip_next, color: fg, size: 40),
-                  onPressed: () => _switchTo(_index + 1),
-                ),
-                const SizedBox(width: 8),
-                // 菜单：切换词书、选择起始单词
-                IconButton(
-                  icon: Icon(Icons.menu_book_outlined, color: fg, size: 28),
-                  tooltip: '切换词书 / 选择起始单词',
-                  onPressed: _showWordMenu,
-                ),
-              ],
+                  IconButton(
+                    icon: const Icon(Icons.skip_previous, size: 40),
+                    onPressed: () => _switchTo(_index - 1),
+                  ),
+                  const SizedBox(width: 24),
+                  FloatingActionButton.large(
+                    onPressed: _toggle,
+                    child: Icon(_playing ? Icons.pause : Icons.play_arrow, size: 48),
+                  ),
+                  const SizedBox(width: 24),
+                  IconButton(
+                    icon: const Icon(Icons.skip_next, size: 40),
+                    onPressed: () => _switchTo(_index + 1),
+                  ),
+                  const SizedBox(width: 8),
+                  // 菜单：切换词书、选择起始单词
+                  IconButton(
+                    icon: const Icon(Icons.menu_book_outlined, size: 28),
+                    tooltip: '切换词书 / 选择起始单词',
+                    onPressed: _showWordMenu,
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    );
-
-    // 背景：自定义图片 > 纯色；图片加暗色叠层保证前景始终可读
-    Decoration deco = BoxDecoration(color: _bgColor);
-    if (hasImage) {
-      deco = BoxDecoration(
-        image: DecorationImage(image: FileImage(File(_bgImagePath!)), fit: BoxFit.cover),
-      );
-    }
-    body = Container(
-      decoration: deco,
-      foregroundDecoration: hasImage
-          ? BoxDecoration(color: Colors.black.withValues(alpha: 0.3))
-          : null,
-      child: SafeArea(child: body),
-    );
-
-    return Scaffold(
-      // 沉浸式：背景铺满整屏（含标题栏和状态栏后面），颜色统一
-      extendBodyBehindAppBar: true,
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        title: const Text('连续朗读'),
-        backgroundColor: Colors.transparent,
-        foregroundColor: fg,
-        elevation: 0,
-        systemOverlayStyle: darkBg ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.settings),
-            onPressed: () => _showSettings(context),
-          ),
-          IconButton(
-            icon: const Icon(Icons.image_outlined),
-            onPressed: _pickBackground,
-          ),
-          IconButton(
-            icon: const Icon(Icons.color_lens_outlined),
-            onPressed: () async {
-              final c = await showColorPicker(context);
-              if (c != null) setState(() => _bgColor = c);
-            },
-          ),
-        ],
-      ),
-      body: body,
     );
   }
 
@@ -436,35 +447,4 @@ class _PlayerPageState extends State<PlayerPage> {
       ),
     );
   }
-}
-
-Future<Color?> showColorPicker(BuildContext context) async {
-  const colors = [
-    Colors.black, Colors.indigo, Colors.teal, Colors.deepPurple,
-    Colors.brown, Colors.blueGrey, Colors.red, Colors.green,
-  ];
-  return showDialog<Color>(
-    context: context,
-    builder: (ctx) => SimpleDialog(
-      title: const Text('背景颜色'),
-      children: [
-        SizedBox(
-          width: 280,
-          child: Wrap(
-            alignment: WrapAlignment.center,
-            children: [
-              for (final c in colors)
-                Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: GestureDetector(
-                    onTap: () => Navigator.pop(ctx, c),
-                    child: CircleAvatar(backgroundColor: c, radius: 22),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
 }
