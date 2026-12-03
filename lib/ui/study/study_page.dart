@@ -7,6 +7,7 @@ import '../../controllers/app_state.dart';
 import '../../data/db.dart';
 import '../../data/models.dart';
 import '../../data/srs.dart' show qualityFromBool;
+import '../widgets/responsive.dart';
 
 /// 学习页：启动即进入。三种模式自由切换：翻卡 / 四选一 / 拼写。
 class StudyPage extends StatefulWidget {
@@ -218,7 +219,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
         Expanded(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: _buildBody(theme, s),
+            child: ContentBox(child: _buildBody(theme, s)),
           ),
         ),
       ],

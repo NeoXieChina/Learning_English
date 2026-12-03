@@ -1,0 +1,307 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../audio/tts.dart';
+import '../../data/dict_json.dart';
+import '../../data/models.dart';
+import '../widgets/title_view.dart';
+
+/// 单词详情页（参考 design_course 课程详情）：
+/// 标题行 + 信息盒子 + 词典释义/派生词/附注分区，单词与例句均可朗读。
+class WordDetailPage extends StatelessWidget {
+  const WordDetailPage({super.key, required this.word});
+
+  final Word word;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          title: const Text('单词详情'),
+          backgroundColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+        ),
+        body: WordDetailView(word: word),
+      );
+}
+
+/// 单词详情内容（无标题栏）：可全屏使用，也可嵌入宽屏右侧栏。
+class WordDetailView extends StatefulWidget {
+  const WordDetailView({super.key, required this.word});
+
+  final Word word;
+
+  @override
+  State<WordDetailView> createState() => _WordDetailViewState();
+}
+
+class _WordDetailViewState extends State<WordDetailView> {
+  DictEntry? _entry;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final entry =
+        await StructuredDictionary.instance.lookup(widget.word.term);
+    if (!mounted) return;
+    setState(() {
+      _entry = entry;
+      _loaded = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final w = widget.word;
+    final entry = _entry;
+    // 词典查询进行中：先显示加载状态
+    if (!_loaded) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final senses = entry?.senses ?? const [];
+    final derivatives = entry?.derivatives ?? const [];
+    final extras = entry?.extra ?? const [];
+    var exampleCount = 0;
+    for (final s in senses) {
+      exampleCount += s.examples.length;
+    }
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+          16, 8, 16, 16 + MediaQuery.paddingOf(context).bottom),
+      children: [
+        // 标题行：单词 + 朗读按钮（课程详情标题样式）
+        Padding(
+          padding: const EdgeInsets.fromLTRB(2, 8, 8, 0),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  w.term,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 28,
+                    letterSpacing: 0.27,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.volume_up),
+                tooltip: '朗读单词',
+                onPressed: () => Tts.instance.speak(w.term),
+              ),
+            ],
+          ),
+        ),
+        // 音标行（课程详情价格行样式）
+        Padding(
+          padding: const EdgeInsets.fromLTRB(2, 0, 16, 8),
+          child: Text(
+            entry == null || entry.phonetic.isEmpty
+                ? '暂无音标'
+                : '/${entry.phonetic}/',
+            style: TextStyle(
+              fontWeight: FontWeight.w200,
+              fontSize: 20,
+              letterSpacing: 0.27,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        // 信息盒子：义项 / 例句 / 派生词 数量
+        Row(
+          children: [
+            Expanded(child: _box('${senses.length}', '义项')),
+            const SizedBox(width: 8),
+            Expanded(child: _box('$exampleCount', '例句')),
+            const SizedBox(width: 8),
+            Expanded(child: _box('${derivatives.length}', '派生词')),
+          ],
+        ),
+        const SizedBox(height: 16),
+        // 词典释义：每条义项一张卡片，词性徽标 + 释义 + 🔊；例句附在义项下
+        for (var i = 0; i < senses.length; i++) ...[
+          Card(
+            margin: EdgeInsets.only(bottom: i == senses.length - 1 ? 0 : 8),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (senses[i].pos.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.primary
+                                .withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            senses[i].pos,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(senses[i].definition,
+                            style: const TextStyle(fontSize: 16)),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.volume_up_outlined, size: 20),
+                        tooltip: '朗读释义',
+                        onPressed: () =>
+                            Tts.instance.speakCn(senses[i].definition),
+                      ),
+                    ],
+                  ),
+                  // 该义项的例句（英文 + 中文，均可朗读）
+                  for (var j = 0; j < senses[i].examples.length; j++)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8, top: 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('• ${senses[i].examples[j].en}',
+                                    style: const TextStyle(
+                                        fontStyle: FontStyle.italic,
+                                        fontSize: 15)),
+                                if (senses[i].examples[j].cn.isNotEmpty)
+                                  Text(senses[i].examples[j].cn,
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          color: theme
+                                              .colorScheme.onSurfaceVariant)),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            icon:
+                                const Icon(Icons.volume_up_outlined, size: 20),
+                            tooltip: '朗读例句',
+                            onPressed: () => Tts.instance
+                                .speak(senses[i].examples[j].en),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+        // 派生词分区
+        if (derivatives.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          const TitleView(titleTxt: '派生词', subTxt: '同词条内'),
+          for (var i = 0; i < derivatives.length; i++)
+            Card(
+              margin: EdgeInsets.only(bottom: i == derivatives.length - 1 ? 0 : 8),
+              child: ListTile(
+                title: Text(
+                  derivatives[i].pos.isEmpty
+                      ? derivatives[i].term
+                      : '${derivatives[i].pos}  ${derivatives[i].term}',
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                subtitle: derivatives[i].definition.isEmpty
+                    ? null
+                    : Text(derivatives[i].definition,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: IconButton(
+                  icon: const Icon(Icons.volume_up_outlined, size: 20),
+                  tooltip: '朗读',
+                  onPressed: () => Tts.instance.speak(derivatives[i].term),
+                ),
+              ),
+            ),
+        ],
+        // 附注分区
+        if (extras.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          const TitleView(titleTxt: '附注', subTxt: '词典其他信息'),
+          for (var i = 0; i < extras.length; i++)
+            Card(
+              margin: EdgeInsets.only(bottom: i == extras.length - 1 ? 0 : 8),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primary.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        extras[i].tag,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: Text(extras[i].text,
+                            style: const TextStyle(fontSize: 14))),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  /// 信息盒子（参考 design_course getTimeBoxUI）：
+  /// 白色圆角 + 柔和投影，上为数值、下为标签。
+  Widget _box(String value, String label) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(value,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
+                  letterSpacing: 0.27,
+                  color: Theme.of(context).colorScheme.primary,
+                )),
+            const SizedBox(height: 2),
+            Text(label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                )),
+          ],
+        ),
+      ),
+    );
+  }
+}

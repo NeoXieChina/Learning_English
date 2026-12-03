@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../controllers/app_state.dart';
 import '../../data/db.dart';
 import '../../data/models.dart';
+import '../widgets/responsive.dart';
 import '../widgets/staggered_item.dart';
 import '../widgets/title_view.dart';
 
@@ -77,7 +78,7 @@ class _StatsPageState extends State<StatsPage>
           backgroundColor: Colors.transparent,
           scrolledUnderElevation: 0,
         ),
-        body: _body(context),
+        body: ContentBox(child: _body(context)),
       );
 
   Widget _body(BuildContext context) {

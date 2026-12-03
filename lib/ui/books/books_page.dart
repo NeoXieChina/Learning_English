@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/responsive.dart';
 import '../widgets/staggered_item.dart';
 import 'book_detail_page.dart';
 import '../../data/db.dart';
@@ -76,7 +77,8 @@ class _BooksPageState extends State<BooksPage>
         backgroundColor: Colors.transparent,
         scrolledUnderElevation: 0,
       ),
-      body: _books.isEmpty
+      body: ContentBox(
+        child: _books.isEmpty
           ? Center(child: Text('还没有词书，点右上角新建', style: theme.textTheme.titleMedium))
           : ListView(
               padding: EdgeInsets.fromLTRB(
@@ -121,6 +123,7 @@ class _BooksPageState extends State<BooksPage>
                   ),
               ],
             ),
+      ),
       floatingActionButton: Padding(
         // extendBody 后内层页面延伸到导航栏后面，FAB 需要额外抬升
         padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),

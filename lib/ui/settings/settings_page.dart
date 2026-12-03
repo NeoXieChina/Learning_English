@@ -8,6 +8,7 @@ import '../../audio/tts.dart';
 import '../../controllers/app_state.dart';
 import '../../data/db.dart';
 import '../../io/file_io.dart';
+import '../widgets/responsive.dart';
 import '../widgets/staggered_item.dart';
 import '../widgets/title_view.dart';
 
@@ -50,7 +51,7 @@ class _SettingsPageState extends State<SettingsPage>
           backgroundColor: Colors.transparent,
           scrolledUnderElevation: 0,
         ),
-        body: _body(context),
+        body: ContentBox(child: _body(context)),
       );
 
   Widget _body(BuildContext context) {

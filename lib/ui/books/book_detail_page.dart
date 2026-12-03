@@ -11,6 +11,8 @@ import '../../data/db.dart';
 import '../../data/dict_json.dart';
 import '../../data/models.dart';
 import '../../io/file_io.dart';
+import '../widgets/responsive.dart';
+import 'word_detail_page.dart';
 
 /// 词书详情：查看/搜索单词；左滑编辑/删除；多选批量操作；排序与导出。
 class BookDetailPage extends StatefulWidget {
@@ -35,6 +37,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
   // 多选批量操作
   bool _selectMode = false;
   final Set<int> _selectedIds = {};
+  Word? _detailWord; // 宽屏右侧栏当前展示的单词
 
   // 音标缓存（来自内置词典）：term → 音标
   final Map<String, String> _phonetics = {};
@@ -382,7 +385,36 @@ class _BookDetailPageState extends State<BookDetailPage> {
         onPressed: _addWordManually,
         child: const Icon(Icons.add),
       ),
-      body: Column(
+      body: _bodyContent(context),
+    );
+  }
+
+  /// 宽屏（≥840）：左侧单词列表 + 右侧单词详情；窄屏仅列表，点击跳转详情页。
+  Widget _bodyContent(BuildContext context) {
+    final theme = Theme.of(context);
+    if (!Responsive.isWide(context)) return _listPane(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(width: 400, child: _listPane(context)),
+        const VerticalDivider(width: 1),
+        Expanded(
+          child: _detailWord == null
+              ? Center(
+                  child: Text('点击左侧单词查看详情',
+                      style: theme.textTheme.titleMedium))
+              : WordDetailView(
+                  key: ValueKey(_detailWord!.id ?? _detailWord!.term),
+                  word: _detailWord!,
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _listPane(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -504,13 +536,15 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                   onPressed: () => Tts.instance.speak(w.term),
                                 ),
                                 onTap: () {
-                                  if (_selectMode) {
-                                    setState(() => w.id == null || _selectedIds.contains(w.id)
-                                        ? _selectedIds.remove(w.id!)
-                                        : _selectedIds.add(w.id!));
-                                  } else {
-                                    _showDetail(w);
+                                  if (Responsive.isWide(context)) {
+                                    setState(() => _detailWord = w);
+                                    return;
                                   }
+                                  Navigator.of(context)
+                                      .push(MaterialPageRoute(
+                                    builder: (_) => WordDetailPage(word: w),
+                                  ))
+                                      .then((_) => _load());
                                 },
                                 // 长按单词进入多选模式，并选中该词
                                 onLongPress: () => setState(() {
@@ -524,32 +558,6 @@ class _BookDetailPageState extends State<BookDetailPage> {
                       ),
           ),
         ],
-      ),
-    );
-  }
-
-  void _showDetail(Word w) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(w.term),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(w.definition),
-              if (w.example.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text(w.example, style: const TextStyle(fontStyle: FontStyle.italic)),
-                if (w.exampleCn.isNotEmpty) Text(w.exampleCn),
-              ],
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
-        ],
-      ),
-    );
+      );
   }
 }
