@@ -12,7 +12,10 @@ import '../../data/models.dart';
 /// 支持左右滑动/上一首下一首切换单词（仅定位，不自动播放），
 /// 菜单可切换词书、选择起始单词。界面颜色跟随全局设置。
 class PlayerPage extends StatefulWidget {
-  const PlayerPage({super.key});
+  const PlayerPage({super.key, required this.bottomGap});
+
+  /// 悬浮 tab 栏让出的底部高度（由 HomeShell 计算传入）
+  final double bottomGap;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -138,10 +141,13 @@ class _PlayerPageState extends State<PlayerPage> {
     OutlinedButton quickButton(String label, VoidCallback onPressed) {
       return OutlinedButton(
         onPressed: onPressed,
-        // M3 默认风格：主题色文字 + outlineVariant 描边
+        // 深色半透明底白字
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(64, 44),
           padding: EdgeInsets.zero,
+          backgroundColor: Colors.black.withValues(alpha: 0.55),
+          foregroundColor: Colors.white,
+          side: BorderSide.none,
           textStyle: const TextStyle(
               fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 0),
         ),
@@ -149,20 +155,23 @@ class _PlayerPageState extends State<PlayerPage> {
       );
     }
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        quickButton(
-            modeLabels[p.mode], () => _setQuick(() => p.mode = (p.mode + 1) % 3)),
-        gap,
-        quickButton(
-            '×${p.repeatsPerWord}',
-            () =>
-                _setQuick(() => p.repeatsPerWord = p.repeatsPerWord % 5 + 1)),
-        gap,
-        quickButton('间隔${p.gapSeconds}秒',
-            () => _setQuick(() => p.gapSeconds = (p.gapSeconds + 1) % 11)),
-      ],
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          quickButton(
+              modeLabels[p.mode], () => _setQuick(() => p.mode = (p.mode + 1) % 3)),
+          gap,
+          quickButton(
+              '×${p.repeatsPerWord}',
+              () =>
+                  _setQuick(() => p.repeatsPerWord = p.repeatsPerWord % 5 + 1)),
+          gap,
+          quickButton('隔${p.gapSeconds}秒',
+              () => _setQuick(() => p.gapSeconds = (p.gapSeconds + 1) % 11)),
+        ],
+      ),
     );
   }
 
@@ -303,9 +312,8 @@ class _PlayerPageState extends State<PlayerPage> {
             // 快捷设置：模式 / 每词重复 / 词间间隔 / 循环，点一下就改
             _quickSettings(),
             Padding(
-              // 避开底部悬浮 tab 栏（60 高 + 12 间距）+ 系统手势条
-              padding: EdgeInsets.only(
-                  bottom: MediaQuery.paddingOf(context).bottom + 88),
+              // 避开底部悬浮 tab 栏（高度由 HomeShell 按手势条计算传入）
+              padding: EdgeInsets.only(bottom: widget.bottomGap + 20),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -354,6 +362,39 @@ class _PlayerPageState extends State<PlayerPage> {
         ),
       ),
     );
+  }
+
+  /// 时长显示：X小时Y分钟。
+  String _fmtDuration(int minutes) {
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    if (h > 0 && m > 0) return '$h小时$m分钟';
+    if (h > 0) return '$h小时';
+    return '$m分钟';
+  }
+
+  /// 手动输入数字（用于超出滑条范围的值）。
+  Future<void> _askNumber(String title, int current, ValueChanged<int> onSet) async {
+    final ctrl = TextEditingController(text: '$current');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确定')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final v = int.tryParse(ctrl.text) ?? current;
+    onSet(v);
   }
 
   Future<void> _showSettings(BuildContext context) async {
@@ -414,32 +455,67 @@ class _PlayerPageState extends State<PlayerPage> {
                     },
                   ),
                 ),
+                // 手动输入更大的间隔
+                IconButton(
+                  icon: const Icon(Icons.edit_outlined, size: 20),
+                  tooltip: '手动输入',
+                  onPressed: () => _askNumber('词间间隔（秒）', p.gapSeconds,
+                      (v) {
+                    p.gapSeconds = v;
+                    setSheet(() {});
+                  }),
+                ),
               ]),
-              SwitchListTile(
-                title: const Text('循环播放'),
-                subtitle: const Text('关闭时播完整个词表后暂停'),
-                value: p.loop,
-                onChanged: (v) {
-                  p.loop = v;
-                  setSheet(() {});
-                },
-              ),
-              SwitchListTile(
-                title: const Text('30 分钟后自动停止'),
-                value: p.stopAfterMinutes == 30,
-                onChanged: (v) {
-                  p.stopAfterMinutes = v ? 30 : null;
-                  setSheet(() {});
-                },
-              ),
-              SwitchListTile(
-                title: const Text('读完 50 词后自动停止'),
-                value: p.stopAfterCount == 50,
-                onChanged: (v) {
-                  p.stopAfterCount = v ? 50 : null;
-                  setSheet(() {});
-                },
-              ),
+              // 时长停止：时间选择器（0:00 = 不启用）
+              Row(children: [
+                const Text('时长停止'),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: () async {
+                    final cur = p.stopAfterMinutes ?? 0;
+                    final t = await showTimePicker(
+                      context: context,
+                      initialTime: TimeOfDay(hour: cur ~/ 60, minute: cur % 60),
+                    );
+                    if (t == null) return;
+                    final minutes = t.hour * 60 + t.minute;
+                    p.stopAfterMinutes = minutes == 0 ? null : minutes;
+                    setSheet(() {});
+                  },
+                  icon: const Icon(Icons.timer_outlined),
+                  label: Text(p.stopAfterMinutes == null
+                      ? '不启用'
+                      : _fmtDuration(p.stopAfterMinutes!)),
+                ),
+              ]),
+              // 词数停止：滑条快速调 0-200，编辑图标可手动输入更多
+              Row(children: [
+                const Text('词数停止'),
+                Expanded(
+                  child: Slider(
+                    value: (p.stopAfterCount ?? 0).toDouble(),
+                    min: 0,
+                    max: 200,
+                    divisions: 20,
+                    label: p.stopAfterCount == null
+                        ? '不启用'
+                        : '${p.stopAfterCount}词',
+                    onChanged: (v) {
+                      p.stopAfterCount = v.toInt() == 0 ? null : v.toInt();
+                      setSheet(() {});
+                    },
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.edit_outlined, size: 20),
+                  tooltip: '手动输入',
+                  onPressed: () => _askNumber('停止词数', p.stopAfterCount ?? 0,
+                      (v) {
+                    p.stopAfterCount = v == 0 ? null : v;
+                    setSheet(() {});
+                  }),
+                ),
+              ]),
             ],
           ),
         ),

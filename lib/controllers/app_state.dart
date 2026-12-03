@@ -77,7 +77,7 @@ class StudySession {
 }
 
 /// 提交一次复习结果并落库。
-Future<void> submitReview(Word w, {required bool isNew, required int quality}) async {
+Future<int> submitReview(Word w, {required bool isNew, required int quality}) async {
   final now = DateTime.now().millisecondsSinceEpoch;
   final r = applyReview(
     box: w.box,
@@ -97,28 +97,40 @@ Future<void> submitReview(Word w, {required bool isNew, required int quality}) a
   );
   await Db.instance.updateWordSrs(updated);
   await Db.instance.bumpDayStat(isNew: isNew, correct: quality >= 3);
+  return r.box;
 }
 
-/// 组建今日学习队列：复习到期词（截断到上限）+ 新词（截断到上限）。
-Future<StudySession?> buildSession(int bookId) async {
+/// 将单词移动到其 SRS 阶段对应的艾宾浩斯词书（已是目标词书则不动）。
+Future<void> moveWordToStage(Word w, int newBox) async {
+  final stageId = await Db.instance.stageBookIdByBox(newBox);
+  if (stageId == null || stageId == w.bookId) return;
+  final db = await Db.instance.database;
+  await db.update('words', {'bookId': stageId}, where: 'id=?', whereArgs: [w.id]);
+}
+
+/// 组建学习会话。
+/// phase 0 = 学习：全库新词（截断到每日新词上限）；
+/// phase 1 = 复习：全库到期词（截断到每日复习上限）。
+Future<StudySession?> buildSession({int phase = 0}) async {
   final state = AppState.instance;
   final end = state.endOfTodayMs();
-  final due = await Db.instance.dueWords(bookId, end);
-  final all = await Db.instance.wordsOfBook(bookId);
   final (newDone, reviewDone) = await state.todayProgress();
-  final reviewQuota = (state.dailyReviewLimit - reviewDone).clamp(0, due.length);
-  final newWords = all.where((w) => w.box == 0).toList();
-  final newQuota = (state.dailyNewLimit - newDone).clamp(0, newWords.length);
-
   final words = <Word>[];
   final isNew = <bool>[];
-  for (final w in due.take(reviewQuota)) {
-    words.add(w);
-    isNew.add(false);
-  }
-  for (final w in newWords.take(newQuota)) {
-    words.add(w);
-    isNew.add(true);
+  if (phase == 1) {
+    final due = await Db.instance.dueWordsAll(end);
+    final reviewQuota = (state.dailyReviewLimit - reviewDone).clamp(0, due.length);
+    for (final w in due.take(reviewQuota)) {
+      words.add(w);
+      isNew.add(false);
+    }
+  } else {
+    final newWords = await Db.instance.newWordsAll();
+    final newQuota = (state.dailyNewLimit - newDone).clamp(0, newWords.length);
+    for (final w in newWords.take(newQuota)) {
+      words.add(w);
+      isNew.add(true);
+    }
   }
   if (words.isEmpty) return null;
   return StudySession(words, isNew);

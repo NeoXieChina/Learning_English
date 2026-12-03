@@ -36,6 +36,12 @@ class _StatsPageState extends State<StatsPage>
     _load();
   }
 
+  @override
+  void dispose() {
+    _stagger.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     final stats = await Db.instance.dayStats(30);
     final mastery = await Db.instance.masteryDistribution();

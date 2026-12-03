@@ -3,12 +3,14 @@ import 'dart:async';
 import 'dart:ui' show ImageFilter;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'audio/tts.dart';
 import 'controllers/app_state.dart';
+import 'data/db.dart';
 import 'data/dict_json.dart';
 import 'ui/books/books_page.dart';
 import 'ui/onboarding/onboarding_page.dart';
@@ -32,6 +34,8 @@ void main() async {
   await AppState.instance.load();
   // 首次启动：导入内置词典 + 预置默认词书
   await Seed.ensureSeeded();
+  // 调试：导入虚拟学习数据（含各 SRS 阶段到期词），正式版移除此调用
+  if (kDebugMode) await Db.instance.seedDebugData();
   // 首次启动先显示引导页；之后启动直接进入主界面
   final sp = await SharedPreferences.getInstance();
   final onboarded = sp.getBool('onboardingDone') ?? false;
@@ -198,9 +202,10 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final pages = const [
+    final pages = [
       StudyPage(),
-      PlayerPage(),
+      // 传入悬浮 tab 栏让出的高度（手势条 + 60 高 + 12 间距），供底部按钮避让
+      PlayerPage(bottomGap: MediaQuery.paddingOf(context).bottom + 72),
       StatsPage(),
       BooksPage(),
       SettingsPage(),

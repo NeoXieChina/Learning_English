@@ -5,15 +5,18 @@ class Book {
   final int? id;
   final String name;
   final int createdAt;
+  final int fixed; // 1 = 默认艾宾浩斯词书，不可删除
 
-  Book({this.id, required this.name, required this.createdAt});
+  Book({this.id, required this.name, required this.createdAt, this.fixed = 0});
 
-  Map<String, Object?> toMap() => {'id': id, 'name': name, 'createdAt': createdAt};
+  Map<String, Object?> toMap() =>
+      {'id': id, 'name': name, 'createdAt': createdAt, 'fixed': fixed};
 
   static Book fromMap(Map<String, Object?> m) => Book(
         id: m['id'] as int?,
         name: m['name'] as String,
         createdAt: m['createdAt'] as int,
+        fixed: (m['fixed'] as int?) ?? 0,
       );
 }
 

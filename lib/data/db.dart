@@ -39,9 +39,12 @@ class Db {
     }
     _db = await openDatabase(
       dbPath,
-      version: 3,
+      version: 4,
       onCreate: _onCreate,
-      onUpgrade: (db, oldV, newV) async => _ensureDictTable(db),
+      onUpgrade: (db, oldV, newV) async {
+        await _ensureDictTable(db);
+        if (oldV < 4) await _ensureFixedBooks(db);
+      },
     );
     return _db!;
   }
@@ -51,7 +54,8 @@ class Db {
       CREATE TABLE books(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL UNIQUE,
-        createdAt INTEGER NOT NULL
+        createdAt INTEGER NOT NULL,
+        fixed INTEGER NOT NULL DEFAULT 0
       )''');
     await db.execute('''
       CREATE TABLE words(
@@ -90,6 +94,63 @@ class Db {
         createdAt INTEGER NOT NULL
       )''');
     await _ensureDictTable(db);
+    await _ensureFixedBooks(db);
+  }
+
+  /// 艾宾浩斯记忆法阶段词书（默认内置，不可删除）。
+  static const _stageNames = [
+    '新词',
+    '1天复习',
+    '2天复习',
+    '4天复习',
+    '8天复习',
+    '16天复习',
+    '长期记忆',
+  ];
+
+  /// 确保默认艾宾浩斯阶段词书存在（fixed=1，不可删除）。
+  Future<void> _ensureFixedBooks(Database db) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final name in _stageNames) {
+      await db.execute(
+          'INSERT OR IGNORE INTO books(name, createdAt, fixed) VALUES(?, ?, 1)',
+          [name, now]);
+      // 用户之前手工建过同名词书的，也标记为固定
+      await db.update('books', {'fixed': 1}, where: 'name=?', whereArgs: [name]);
+    }
+  }
+
+  /// 调试用：导入虚拟学习数据（含各 SRS 阶段的到期词），便于调试学习/复习流程。
+  /// 仅在 kDebugMode 下调用；正式版移除 main() 里的调用即可。
+  Future<void> seedDebugData() async {
+    final db = await database;
+    final existing = await db.query('books', where: 'name=?', whereArgs: ['调试词书']);
+    if (existing.isNotEmpty) return; // 已导入过，不重复
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final day = 24 * 3600 * 1000;
+    final bookId = await db
+        .insert('books', {'name': '调试词书', 'createdAt': now, 'fixed': 0});
+    // (单词, 释义, box, 到期时间) —— box0 为新词，其余为各阶段到期复习词
+    final words = [
+      ('abandon', 'vt. 离弃, 丢弃；遗弃, 抛弃；放弃', 0, 0),
+      ('balance', 'n. 平衡; 均衡', 0, 0),
+      ('courage', 'n. 勇气; 胆量', 1, now - day),
+      ('detect', 'vt. 察觉, 发现', 2, now - 2 * day),
+      ('enhance', 'vt. 提高, 增强', 3, now - 4 * day),
+      ('forecast', 'n. 预测; 预报', 4, now - 8 * day),
+      ('genuine', 'adj. 真的; 真诚的', 5, now - 16 * day),
+      ('harmony', 'n. 和谐; 融洽', 6, now - 32 * day),
+    ];
+    for (final (term, def, box, due) in words) {
+      await db.insert('words', {
+        'bookId': bookId,
+        'term': term,
+        'definition': def,
+        'createdAt': now,
+        'box': box,
+        'dueAt': due,
+      });
+    }
   }
 
   Future<void> _ensureDictTable(Database db) async {
@@ -118,6 +179,9 @@ class Db {
 
   Future<void> deleteBook(int id) async {
     final db = await database;
+    // 默认艾宾浩斯阶段词书不可删除
+    final rows = await db.query('books', where: 'id=?', whereArgs: [id]);
+    if (rows.isEmpty || ((rows.first['fixed'] as int?) ?? 0) == 1) return;
     await db.delete('words', where: 'bookId=?', whereArgs: [id]);
     await db.delete('books', where: 'id=?', whereArgs: [id]);
   }
@@ -162,6 +226,30 @@ class Db {
     final rows = await (await database).query('words',
         where: 'bookId=? AND box>0 AND dueAt<=?',
         whereArgs: [bookId, endOfTodayMs],
+        orderBy: 'dueAt');
+    return rows.map(Word.fromMap).toList();
+  }
+
+  /// 根据单词的 box（0-6+）返回对应的艾宾浩斯阶段词书 id。
+  Future<int?> stageBookIdByBox(int box) async {
+    final stage = box.clamp(0, _stageNames.length - 1);
+    final rows = await (await database).query('books',
+        where: 'fixed=1 AND name=?', whereArgs: [_stageNames[stage]]);
+    return rows.isEmpty ? null : rows.first['id'] as int?;
+  }
+
+  /// 全库未学新词（box==0）。
+  Future<List<Word>> newWordsAll() async {
+    final rows =
+        await (await database).query('words', where: 'box=0', orderBy: 'createdAt');
+    return rows.map(Word.fromMap).toList();
+  }
+
+  /// 全库到期复习词（box>=1 且 dueAt<=endOfTodayMs）。
+  Future<List<Word>> dueWordsAll(int endOfTodayMs) async {
+    final rows = await (await database).query('words',
+        where: 'box>0 AND dueAt<=?',
+        whereArgs: [endOfTodayMs],
         orderBy: 'dueAt');
     return rows.map(Word.fromMap).toList();
   }
