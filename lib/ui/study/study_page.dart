@@ -19,6 +19,7 @@ class StudyPage extends StatefulWidget {
 
 class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   StudySession? _session;
+  int _forwardCount = 0; // 向前（记得）次数：进度条只统计向前推进
   bool _loading = true;
   int _mode = 0;
   int _bookId = -1;
@@ -77,6 +78,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
       ..value = 0;
     setState(() {
       _session = session;
+      _forwardCount = 0;
       _loading = false;
       _flipped = false;
       _picked = null;
@@ -104,6 +106,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
 
   Future<void> _grade(bool correct) async {
     final s = _session!;
+    if (!correct) _forwardCount++;
     await submitReview(s.current, isNew: s.currentIsNew, quality: qualityFromBool(correct));
   }
 
@@ -113,6 +116,8 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     final s = _session!;
     try {
       await submitReview(s.current, isNew: s.currentIsNew, quality: quality);
+      // 忘了（quality<3）= 卡片从左边出去，计入进度；记得不计
+      if (quality < 3) _forwardCount++;
       s.advance();
       // 复位翻转动画，让下一张从正面开始
       _flipCtrl
@@ -192,7 +197,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
       children: [
         // 浏览器式进度条：贴顶通栏细条
         LinearProgressIndicator(
-          value: s.total == 0 ? 0 : s.index / s.total,
+          value: s.total == 0 ? 0 : _forwardCount / s.total,
           minHeight: 3,
           backgroundColor:
               theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
