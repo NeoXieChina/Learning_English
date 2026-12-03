@@ -138,13 +138,10 @@ class _PlayerPageState extends State<PlayerPage> {
     OutlinedButton quickButton(String label, VoidCallback onPressed) {
       return OutlinedButton(
         onPressed: onPressed,
+        // M3 默认风格：主题色文字 + outlineVariant 描边
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(64, 44),
           padding: EdgeInsets.zero,
-          // 黑底白字
-          backgroundColor: const Color(0xFF213333),
-          foregroundColor: Colors.white,
-          side: BorderSide.none,
           textStyle: const TextStyle(
               fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 0),
         ),

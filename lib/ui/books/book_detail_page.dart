@@ -1,11 +1,18 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../audio/tts.dart';
 import '../../controllers/app_state.dart';
 import '../../data/db.dart';
 import '../../data/dict_json.dart';
 import '../../data/models.dart';
+import '../../io/file_io.dart';
 
-/// 词书详情：查看/搜索/删除词书里的单词。
+/// 词书详情：查看/搜索单词；左滑编辑/删除；多选批量操作；排序与导出。
 class BookDetailPage extends StatefulWidget {
   const BookDetailPage({super.key, required this.book});
 
@@ -20,6 +27,18 @@ class _BookDetailPageState extends State<BookDetailPage> {
   String _query = '';
   bool _loaded = false;
 
+  // 排序：0 a-z正序 / 1 a-z逆序 / 2 添加时间正序 / 3 添加时间逆序 / 4 乱序
+  int _sortMode = 0;
+  int _shuffleSeed = 0;
+  // 显示方式：0 词义 / 1 单词 / 2 单词+词义
+  int _displayMode = 2;
+  // 多选批量操作
+  bool _selectMode = false;
+  final Set<int> _selectedIds = {};
+
+  // 音标缓存（来自内置词典）：term → 音标
+  final Map<String, String> _phonetics = {};
+
   @override
   void initState() {
     super.initState();
@@ -33,17 +52,59 @@ class _BookDetailPageState extends State<BookDetailPage> {
       _words = words;
       _loaded = true;
     });
+    // 从内置词典补全音标（后台进行，完成后刷新）
+    for (final w in words) {
+      if (_phonetics.containsKey(w.term)) continue;
+      final entry = await StructuredDictionary.instance.lookup(w.term);
+      final p = entry?.phonetic ?? '';
+      if (p.isNotEmpty) _phonetics[w.term] = p;
+      if (!mounted) return;
+      setState(() {});
+    }
   }
 
   List<Word> get _filtered {
-    if (_query.isEmpty) return _words;
-    final q = _query.toLowerCase();
-    return _words
-        .where((w) =>
-            w.term.toLowerCase().contains(q) ||
-            w.definition.toLowerCase().contains(q))
-        .toList();
+    var list = _query.isEmpty
+        ? List<Word>.from(_words)
+        : _words
+            .where((w) =>
+                w.term.toLowerCase().contains(_query.toLowerCase()) ||
+                w.definition.toLowerCase().contains(_query.toLowerCase()))
+            .toList();
+    switch (_sortMode) {
+      case 0:
+        list.sort((a, b) => a.term.compareTo(b.term));
+      case 1:
+        list.sort((a, b) => b.term.compareTo(a.term));
+      case 2:
+        list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      case 3:
+        list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      case 4:
+        list.shuffle(Random(_shuffleSeed));
+    }
+    return list;
   }
+
+  // 排序方式的名称（与 _sortMode 索引对应）
+  static const _sortTips = [
+    'a-z 正序',
+    'a-z 逆序',
+    '添加时间正序',
+    '添加时间逆序',
+    '乱序',
+  ];
+
+  // 显示按钮的提示（随当前显示方式变化）
+  String get _displayTip =>
+      const ['词义', '单词', '单词+词义'][_displayMode];
+
+  // 显示按钮的图标（随当前显示方式变化）
+  IconData get _displayIcon => const [
+    Icons.subject,
+    Icons.text_fields,
+    Icons.notes,
+  ][_displayMode];
 
   Future<void> _deleteWord(Word w) async {
     final db = await Db.instance.database;
@@ -118,31 +179,208 @@ class _BookDetailPageState extends State<BookDetailPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  /// 编辑单词：可改单词本身与释义。
+  Future<void> _editWord(Word w) async {
+    final termCtrl = TextEditingController(text: w.term);
+    final defCtrl = TextEditingController(text: w.definition);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('编辑单词'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: termCtrl, decoration: const InputDecoration(labelText: '单词')),
+          TextField(controller: defCtrl, decoration: const InputDecoration(labelText: '释义')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('保存')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final db = await Db.instance.database;
+    await db.update('words',
+        {'term': termCtrl.text.trim(), 'definition': defCtrl.text.trim()},
+        where: 'id=?', whereArgs: [w.id]);
+    await _load();
+  }
+
+  /// 多选删除/移动/复制到其他词书。
+  Future<void> _batchAction(String action) async {
+    if (_selectedIds.isEmpty) return;
+    final books = await Db.instance.books();
+    if (!mounted) return;
+    Book? target;
+    if (action != 'delete') {
+      target = await showDialog<Book>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: Text(action == 'move' ? '移动到词书' : '复制到词书'),
+          children: [
+            for (final b in books.where((b) => b.id != widget.book.id))
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, b),
+                child: Text(b.name),
+              ),
+          ],
+        ),
+      );
+      if (target == null) return;
+    }
+
+    final selected = _words.where((w) => _selectedIds.contains(w.id)).toList();
+    final db = await Db.instance.database;
+    if (action == 'delete') {
+      await db.delete('words',
+          where: 'id IN (${List.filled(selected.length, '?').join(',')})',
+          whereArgs: [for (final w in selected) w.id]);
+    } else if (action == 'move') {
+      await db.update('words', {'bookId': target!.id},
+          where: 'id IN (${List.filled(selected.length, '?').join(',')})',
+          whereArgs: [for (final w in selected) w.id]);
+    } else {
+      for (final w in selected) {
+        await Db.instance.addWord(Word(
+          bookId: target!.id!,
+          term: w.term,
+          definition: w.definition,
+          example: w.example,
+          exampleCn: w.exampleCn,
+          createdAt: DateTime.now().millisecondsSinceEpoch,
+        ));
+      }
+    }
+    setState(() {
+      _selectMode = false;
+      _selectedIds.clear();
+    });
+    await _load();
+    _toast('${action == 'delete' ? '已删除' : action == 'move' ? '已移动' : '已复制'} ${selected.length} 个单词');
+  }
+
+  /// 导出词书为 JSON 文件。
+  Future<void> _exportBook() async {
+    final json = const JsonEncoder.withIndent('  ').convert({
+      'book': widget.book.name,
+      'words': [
+        for (final w in _words) {'term': w.term, 'definition': w.definition}
+      ],
+    });
+    final docs = await DefaultFileIO().appSupportDir();
+    final f = File('${docs.path}/${widget.book.name}_words.json');
+    await f.writeAsString(json);
+    _toast('已导出到 ${f.path}');
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isCurrent = AppState.instance.currentBookId == widget.book.id;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.book.name),
-        actions: [
-          if (!isCurrent)
-            TextButton.icon(
-              onPressed: _setCurrent,
-              icon: const Icon(Icons.check_circle_outline),
-              label: const Text('设为当前'),
-            )
-          else
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 12),
-              child: Center(child: Text('学习中')),
-            ),
-        ],
+        title: Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(text: widget.book.name),
+              // 词数用小一号的字，避免标题过长显示不全
+              if (!_selectMode)
+                TextSpan(
+                  text: '（共 ${_words.length} 词）',
+                  style: const TextStyle(fontSize: 13),
+                ),
+            ],
+          ),
+          style: TextStyle(
+            color: isCurrent && !_selectMode
+                ? theme.colorScheme.primary
+                : null,
+          ),
+        ),
+        actions: _selectMode
+            ? [
+                IconButton(
+                  icon: const Icon(Icons.select_all),
+                  tooltip: '全选',
+                  onPressed: () => setState(() =>
+                      _selectedIds.addAll(_words.where((w) => w.id != null).map((w) => w.id!))),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  tooltip: '删除所选',
+                  onPressed: _selectedIds.isEmpty ? null : () => _batchAction('delete'),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.drive_file_move_outlined),
+                  tooltip: '移动所选',
+                  onPressed: _selectedIds.isEmpty ? null : () => _batchAction('move'),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.copy_outlined),
+                  tooltip: '复制所选',
+                  onPressed: _selectedIds.isEmpty ? null : () => _batchAction('copy'),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: '退出多选',
+                  onPressed: () => setState(() {
+                    _selectMode = false;
+                    _selectedIds.clear();
+                  }),
+                ),
+              ]
+            : [
+                if (!isCurrent)
+                  TextButton.icon(
+                    onPressed: _setCurrent,
+                    icon: const Icon(Icons.check_circle_outline),
+                    label: const Text('设为当前'),
+                  ),
+                PopupMenuButton<String>(
+                  tooltip: '排序',
+                  icon: const Icon(Icons.sort_by_alpha),
+                  onSelected: (v) {
+                    if (v == 'shuffle') {
+                      _shuffleSeed = Random().nextInt(1 << 30);
+                    }
+                    setState(() => _sortMode = const [
+                          'sort_asc',
+                          'sort_desc',
+                          'time_asc',
+                          'time_desc',
+                          'shuffle'
+                        ].indexOf(v));
+                  },
+                  itemBuilder: (ctx) => [
+                    for (var i = 0; i < _sortTips.length; i++)
+                      CheckedPopupMenuItem(
+                        value: const [
+                          'sort_asc',
+                          'sort_desc',
+                          'time_asc',
+                          'time_desc',
+                          'shuffle'
+                        ][i],
+                        checked: _sortMode == i,
+                        child: Text(_sortTips[i]),
+                      ),
+                  ],
+                ),
+                IconButton(
+                  icon: const Icon(Icons.file_upload_outlined),
+                  tooltip: '导出词书',
+                  onPressed: _exportBook,
+                ),
+                IconButton(
+                  icon: Icon(_displayIcon),
+                  tooltip: '显示：$_displayTip',
+                  onPressed: () =>
+                      setState(() => _displayMode = (_displayMode + 1) % 3),
+                ),
+              ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: FloatingActionButton(
         onPressed: _addWordManually,
-        icon: const Icon(Icons.add),
-        label: const Text('添加单词'),
+        child: const Icon(Icons.add),
       ),
       body: Column(
         children: [
@@ -158,13 +396,6 @@ class _BookDetailPageState extends State<BookDetailPage> {
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text('共 ${_words.length} 词', style: theme.textTheme.bodySmall),
-            ),
-          ),
           Expanded(
             child: !_loaded
                 ? const Center(child: CircularProgressIndicator())
@@ -173,25 +404,120 @@ class _BookDetailPageState extends State<BookDetailPage> {
                         child: Text(_query.isEmpty ? '词书里还没有单词' : '没有匹配的单词',
                             style: theme.textTheme.titleMedium))
                     : ListView.builder(
-                        padding: const EdgeInsets.all(16),
+                        // 底部留白：避开右下角的加号 FAB 与系统手势条
+                        padding: EdgeInsets.fromLTRB(
+                            16,
+                            16,
+                            16,
+                            16 +
+                                MediaQuery.paddingOf(context).bottom +
+                                56),
                         itemCount: _filtered.length,
                         itemBuilder: (ctx, i) {
                           final w = _filtered[i];
-                          return Card(
-                            child: ListTile(
-                              title: Text(w.term,
-                                  style: const TextStyle(
-                                      fontSize: 22, fontWeight: FontWeight.w600)),
-                              subtitle: w.definition.isEmpty
-                                  ? const Text('（无释义）')
-                                  : Text(w.definition, maxLines: 3, overflow: TextOverflow.ellipsis),
-                              isThreeLine: w.definition.length > 40,
-                              trailing: IconButton(
-                                icon: const Icon(Icons.delete_outline),
-                                tooltip: '删除',
-                                onPressed: () => _deleteWord(w),
+                          final ph = _phonetics[w.term];
+                          return Slidable(
+                            key: ValueKey(w.id ?? w.term),
+                            // 向左滑出编辑/删除按钮
+                            endActionPane: ActionPane(
+                              motion: const BehindMotion(),
+                              children: [
+                                SlidableAction(
+                                  onPressed: (_) => _editWord(w),
+                                  icon: Icons.edit_outlined,
+                                  label: '编辑',
+                                  backgroundColor: Colors.blue,
+                                ),
+                                SlidableAction(
+                                  onPressed: (_) => _deleteWord(w),
+                                  icon: Icons.delete_outline,
+                                  label: '删除',
+                                  backgroundColor: Colors.red,
+                                ),
+                              ],
+                            ),
+                            child: Card(
+                              child: ListTile(
+                                leading: _selectMode
+                                    ? Checkbox(
+                                        value: _selectedIds.contains(w.id),
+                                        onChanged: (v) => setState(() => v == true
+                                            ? _selectedIds.add(w.id!)
+                                            : _selectedIds.remove(w.id!)),
+                                      )
+                                    : null,
+                                title: _displayMode == 0
+                                    ? Text(
+                                        w.definition.isEmpty
+                                            ? '（无释义）'
+                                            : w.definition,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis)
+                                    : _displayMode == 2
+                                        ? Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.baseline,
+                                            textBaseline:
+                                                TextBaseline.alphabetic,
+                                            children: [
+                                              Text(w.term,
+                                                  style: const TextStyle(
+                                                      fontSize: 22,
+                                                      fontWeight:
+                                                          FontWeight.w600)),
+                                              if (ph != null) ...[
+                                                const SizedBox(width: 8),
+                                                Text(
+                                                    '/${_phonetics[w.term]}/',
+                                                    style: TextStyle(
+                                                        fontSize: 13,
+                                                        fontStyle: FontStyle
+                                                            .italic,
+                                                        color: theme
+                                                            .colorScheme
+                                                            .onSurfaceVariant)),
+                                              ],
+                                            ],
+                                          )
+                                        : Text(w.term,
+                                            style: const TextStyle(
+                                                fontSize: 22,
+                                                fontWeight: FontWeight.w600)),
+                                subtitle: _displayMode == 0
+                                    ? null
+                                    : _displayMode == 2
+                                        ? (w.definition.isEmpty
+                                            ? null
+                                            : Text(w.definition,
+                                                maxLines: 1,
+                                                overflow:
+                                                    TextOverflow.ellipsis))
+                                        : (ph == null
+                                            ? null
+                                            : Text('/$ph/',
+                                                style: const TextStyle(
+                                                    fontStyle:
+                                                        FontStyle.italic))),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.volume_up_outlined),
+                                  tooltip: '朗读',
+                                  onPressed: () => Tts.instance.speak(w.term),
+                                ),
+                                onTap: () {
+                                  if (_selectMode) {
+                                    setState(() => w.id == null || _selectedIds.contains(w.id)
+                                        ? _selectedIds.remove(w.id!)
+                                        : _selectedIds.add(w.id!));
+                                  } else {
+                                    _showDetail(w);
+                                  }
+                                },
+                                // 长按单词进入多选模式，并选中该词
+                                onLongPress: () => setState(() {
+                                  _selectMode = true;
+                                  if (w.id != null) _selectedIds.add(w.id!);
+                                }),
                               ),
-                              onTap: () => _showDetail(w),
                             ),
                           );
                         },

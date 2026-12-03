@@ -124,10 +124,9 @@ class _BooksPageState extends State<BooksPage>
       floatingActionButton: Padding(
         // extendBody 后内层页面延伸到导航栏后面，FAB 需要额外抬升
         padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
-        child: FloatingActionButton.extended(
+        child: FloatingActionButton(
           onPressed: _addBook,
-          icon: const Icon(Icons.add),
-          label: const Text('新建词书'),
+          child: const Icon(Icons.add),
         ),
       ),
     );

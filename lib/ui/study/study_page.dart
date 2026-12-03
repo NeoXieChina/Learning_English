@@ -196,21 +196,23 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
           backgroundColor:
               theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
         ),
-        // 页签：翻卡 / 选择 / 拼写
-        Row(
-          children: [
-            _modeTab(theme, '翻卡', 0),
-            _modeTab(theme, '选择', 1),
-            _modeTab(theme, '拼写', 2),
-          ],
-        ),
+        // 词书与进度信息，右侧为模式图标（翻卡/选择/拼写）
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text('$_bookName · ${s.index + 1}/${s.total} '
-                '${s.currentIsNew ? "新词" : "复习"}',
-                style: theme.textTheme.bodySmall),
+          padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$_bookName · ${s.index + 1}/${s.total} '
+                  '${s.currentIsNew ? "新词" : "复习"}',
+                  style: theme.textTheme.bodySmall,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              _modeIcon(0, Icons.style_outlined, Icons.style, '翻卡'),
+              _modeIcon(1, Icons.rule_outlined, Icons.rule, '选择'),
+              _modeIcon(2, Icons.edit_note, Icons.edit_note, '拼写'),
+            ],
           ),
         ),
         Expanded(
@@ -224,34 +226,16 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     );
   }
 
-  /// 页签：浏览器标签样式，三签平分屏幕宽度，选中页签与下方内容区相连
-  Widget _modeTab(ThemeData theme, String label, int value) {
+  /// 模式图标：选中为主题色实底图标
+  Widget _modeIcon(int value, IconData outline, IconData filled, String tip) {
     final selected = _mode == value;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () => _switchMode(value),
-        child: Container(
-          height: 40,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected
-                ? Colors.white
-                : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-            borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(12), topRight: Radius.circular(12)),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-              color: selected
-                  ? theme.colorScheme.onSurface
-                  : theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
+    return IconButton(
+      icon: Icon(selected ? filled : outline, size: 20),
+      tooltip: tip,
+      color: selected
+          ? Theme.of(context).colorScheme.primary
+          : Theme.of(context).colorScheme.onSurfaceVariant,
+      onPressed: () => _switchMode(value),
     );
   }
 
