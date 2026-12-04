@@ -142,8 +142,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   Future<void> _grade(bool correct) async {
     final s = _session!;
     if (!correct) _forwardCount++;
-    final newBox = await submitReview(s.current, isNew: s.currentIsNew, quality: qualityFromBool(correct));
-    await moveWordToStage(s.current, newBox);
+    await submitReview(s.current, isNew: s.currentIsNew, quality: qualityFromBool(correct));
   }
 
   Future<void> _nextCard(int quality) async {
@@ -151,10 +150,9 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     _advancing = true;
     final s = _session!;
     try {
-      final newBox = await submitReview(s.current, isNew: s.currentIsNew, quality: quality);
+      await submitReview(s.current, isNew: s.currentIsNew, quality: quality);
       // 忘了（quality<3）= 卡片从左边出去，计入进度；记得不计
       if (quality < 3) _forwardCount++;
-      await moveWordToStage(s.current, newBox);
       s.advance();
       // 复位翻转动画，让下一张从正面开始
       _flipCtrl

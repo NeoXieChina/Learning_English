@@ -42,10 +42,20 @@ class _BookDetailPageState extends State<BookDetailPage> {
   // 音标缓存（来自内置词典）：term → 音标
   final Map<String, String> _phonetics = {};
 
+  int _stageTab = 0; // 当前阶段页签：对应 _stageNames 下标
+  final ScrollController _listCtrl = ScrollController();
+  final Map<String, GlobalKey> _letterKeys = {};
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _listCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -435,129 +445,227 @@ class _BookDetailPageState extends State<BookDetailPage> {
                     ? Center(
                         child: Text(_query.isEmpty ? '词书里还没有单词' : '没有匹配的单词',
                             style: theme.textTheme.titleMedium))
-                    : ListView.builder(
-                        // 底部留白：避开右下角的加号 FAB 与系统手势条
-                        padding: EdgeInsets.fromLTRB(
-                            16,
-                            16,
-                            16,
-                            16 +
-                                MediaQuery.paddingOf(context).bottom +
-                                56),
-                        itemCount: _filtered.length,
-                        itemBuilder: (ctx, i) {
-                          final w = _filtered[i];
-                          final ph = _phonetics[w.term];
-                          return Slidable(
-                            key: ValueKey(w.id ?? w.term),
-                            // 向左滑出编辑/删除按钮
-                            endActionPane: ActionPane(
-                              motion: const BehindMotion(),
-                              children: [
-                                SlidableAction(
-                                  onPressed: (_) => _editWord(w),
-                                  icon: Icons.edit_outlined,
-                                  label: '编辑',
-                                  backgroundColor: Colors.blue,
-                                ),
-                                SlidableAction(
-                                  onPressed: (_) => _deleteWord(w),
-                                  icon: Icons.delete_outline,
-                                  label: '删除',
-                                  backgroundColor: Colors.red,
-                                ),
-                              ],
-                            ),
-                            child: Card(
-                              child: ListTile(
-                                leading: _selectMode
-                                    ? Checkbox(
-                                        value: _selectedIds.contains(w.id),
-                                        onChanged: (v) => setState(() => v == true
-                                            ? _selectedIds.add(w.id!)
-                                            : _selectedIds.remove(w.id!)),
-                                      )
-                                    : null,
-                                title: _displayMode == 0
-                                    ? Text(
-                                        w.definition.isEmpty
-                                            ? '（无释义）'
-                                            : w.definition,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis)
-                                    : _displayMode == 2
-                                        ? Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.baseline,
-                                            textBaseline:
-                                                TextBaseline.alphabetic,
-                                            children: [
-                                              Text(w.term,
-                                                  style: const TextStyle(
-                                                      fontSize: 22,
-                                                      fontWeight:
-                                                          FontWeight.w600)),
-                                              if (ph != null) ...[
-                                                const SizedBox(width: 8),
-                                                Text(
-                                                    '/${_phonetics[w.term]}/',
-                                                    style: TextStyle(
-                                                        fontSize: 13,
-                                                        fontStyle: FontStyle
-                                                            .italic,
-                                                        color: theme
-                                                            .colorScheme
-                                                            .onSurfaceVariant)),
-                                              ],
-                                            ],
-                                          )
-                                        : Text(w.term,
-                                            style: const TextStyle(
-                                                fontSize: 22,
-                                                fontWeight: FontWeight.w600)),
-                                subtitle: _displayMode == 0
-                                    ? null
-                                    : _displayMode == 2
-                                        ? (w.definition.isEmpty
-                                            ? null
-                                            : Text(w.definition,
-                                                maxLines: 1,
-                                                overflow:
-                                                    TextOverflow.ellipsis))
-                                        : (ph == null
-                                            ? null
-                                            : Text('/$ph/',
-                                                style: const TextStyle(
-                                                    fontStyle:
-                                                        FontStyle.italic))),
-                                trailing: IconButton(
-                                  icon: const Icon(Icons.volume_up_outlined),
-                                  tooltip: '朗读',
-                                  onPressed: () => Tts.instance.speak(w.term),
-                                ),
-                                onTap: () {
-                                  if (Responsive.isWide(context)) {
-                                    setState(() => _detailWord = w);
-                                    return;
-                                  }
-                                  Navigator.of(context)
-                                      .push(MaterialPageRoute(
-                                    builder: (_) => WordDetailPage(word: w),
-                                  ))
-                                      .then((_) => _load());
-                                },
-                                // 长按单词进入多选模式，并选中该词
-                                onLongPress: () => setState(() {
-                                  _selectMode = true;
-                                  if (w.id != null) _selectedIds.add(w.id!);
-                                }),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                    : _buildTabbedList(theme),
           ),
         ],
       );
+  }
+
+  static const _stageNames = [
+    '新词',
+    '1天复习',
+    '2天复习',
+    '4天复习',
+    '8天复习',
+    '16天复习',
+    '长期记忆',
+  ];
+
+  int _stageOf(Word w) => w.box.clamp(0, _stageNames.length - 1);
+
+  String _letterOf(Word w) {
+    final t = w.term.toUpperCase();
+    if (t.isEmpty) return '#';
+    final c = t[0];
+    return RegExp(r'[A-Z]').hasMatch(c) ? c : '#';
+  }
+
+  /// 阶段页签 + 按首字母分节的单词列表 + 右侧跳转条。
+  Widget _buildTabbedList(ThemeData theme) {
+    _letterKeys.clear();
+    final words = [for (final w in _filtered) if (_stageOf(w) == _stageTab) w];
+    // 按首字母分节（保持当前排序）
+    final sections = <String, List<Word>>{};
+    for (final w in words) {
+      sections.putIfAbsent(_letterOf(w), () => []).add(w);
+    }
+    final letters = sections.keys.toList();
+
+    return Column(
+      children: [
+        // 阶段页签
+        SizedBox(
+          height: 44,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (var i = 0; i < _stageNames.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(_stageNames[i]),
+                    selected: _stageTab == i,
+                    onSelected: (_) => setState(() => _stageTab = i),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: words.isEmpty
+              ? Center(
+                  child: Text('该阶段暂无单词',
+                      style: theme.textTheme.titleMedium))
+              : Stack(
+                  children: [
+                    ListView(
+                      controller: _listCtrl,
+                      padding: EdgeInsets.fromLTRB(
+                          16,
+                          8,
+                          16,
+                          16 + MediaQuery.paddingOf(context).bottom + 56),
+                      children: [
+                        for (final letter in letters) ...[
+                          Padding(
+                            key: _letterKeys[letter] ??= GlobalKey(),
+                            padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+                            child: Text(letter,
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                    color: theme.colorScheme.primary)),
+                          ),
+                          for (final w in sections[letter]!)
+                            _wordTile(theme, w),
+                        ],
+                      ],
+                    ),
+                    // 右侧首字母固定跳转条
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      bottom: 0,
+                      child: _indexBar(letters),
+                    ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  /// 右侧字母跳转条：点按字母滚动到对应分组。
+  Widget _indexBar(List<String> letters) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 2),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          for (final l in letters)
+            GestureDetector(
+              onTap: () {
+                final ctx = _letterKeys[l]?.currentContext;
+                if (ctx != null) {
+                  Scrollable.ensureVisible(ctx,
+                      duration: const Duration(milliseconds: 250));
+                }
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                child: Text(l,
+                    style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: Theme.of(context).colorScheme.primary)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _wordTile(ThemeData theme, Word w) {
+    final ph = _phonetics[w.term];
+    return Slidable(
+      key: ValueKey(w.id ?? w.term),
+      // 向左滑出编辑/删除按钮
+      endActionPane: ActionPane(
+        motion: const BehindMotion(),
+        children: [
+          SlidableAction(
+            onPressed: (_) => _editWord(w),
+            icon: Icons.edit_outlined,
+            label: '编辑',
+            backgroundColor: Colors.blue,
+          ),
+          SlidableAction(
+            onPressed: (_) => _deleteWord(w),
+            icon: Icons.delete_outline,
+            label: '删除',
+            backgroundColor: Colors.red,
+          ),
+        ],
+      ),
+      child: Card(
+        child: ListTile(
+          leading: _selectMode
+              ? Checkbox(
+                  value: _selectedIds.contains(w.id),
+                  onChanged: (v) => setState(() => v == true
+                      ? _selectedIds.add(w.id!)
+                      : _selectedIds.remove(w.id!)),
+                )
+              : null,
+          title: _displayMode == 0
+              ? Text(w.definition.isEmpty ? '（无释义）' : w.definition,
+                  maxLines: 2, overflow: TextOverflow.ellipsis)
+              : _displayMode == 2
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Text(w.term,
+                            style: const TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w600)),
+                        if (ph != null) ...[
+                          const SizedBox(width: 8),
+                          Text('/$ph/',
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontStyle: FontStyle.italic,
+                                  color: theme.colorScheme.onSurfaceVariant)),
+                        ],
+                      ],
+                    )
+                  : Text(w.term,
+                      style: const TextStyle(
+                          fontSize: 22, fontWeight: FontWeight.w600)),
+          subtitle: _displayMode == 0
+              ? null
+              : _displayMode == 2
+                  ? (w.definition.isEmpty
+                      ? null
+                      : Text(w.definition,
+                          maxLines: 1, overflow: TextOverflow.ellipsis))
+                  : (ph == null
+                      ? null
+                      : Text('/$ph/',
+                          style: const TextStyle(fontStyle: FontStyle.italic))),
+          trailing: IconButton(
+            icon: const Icon(Icons.volume_up_outlined),
+            tooltip: '朗读',
+            onPressed: () => Tts.instance.speak(w.term),
+          ),
+          onTap: () {
+            if (Responsive.isWide(context)) {
+              setState(() => _detailWord = w);
+              return;
+            }
+            Navigator.of(context)
+                .push(MaterialPageRoute(
+              builder: (_) => WordDetailPage(word: w),
+            ))
+                .then((_) => _load());
+          },
+          // 长按单词进入多选模式，并选中该词
+          onLongPress: () => setState(() {
+            _selectMode = true;
+            if (w.id != null) _selectedIds.add(w.id!);
+          }),
+        ),
+      ),
+    );
   }
 }

@@ -124,6 +124,23 @@ class Db {
   /// 仅在 kDebugMode 下调用；正式版移除 main() 里的调用即可。
   Future<void> seedDebugData() async {
     final db = await database;
+    // 每日统计：近 10 天都有学习记录，让统计页图表有数据可看
+    // （按日期主键幂等：已存在的记录不覆盖）
+    final today = DateTime.now();
+    for (var i = 9; i >= 0; i--) {
+      final d = today.subtract(Duration(days: i));
+      final date = d.toIso8601String().substring(0, 10);
+      await db.insert(
+          'daystats',
+          {
+            'date': date,
+            'newCount': 5 - (i % 3),
+            'reviewCount': 8 + (i % 4),
+            'correctCount': 9 + (i % 3),
+            'wrongCount': 2 + (i % 2),
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
     final existing = await db.query('books', where: 'name=?', whereArgs: ['调试词书']);
     if (existing.isNotEmpty) return; // 已导入过，不重复
     final now = DateTime.now().millisecondsSinceEpoch;

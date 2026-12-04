@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../widgets/responsive.dart';
@@ -6,7 +9,7 @@ import 'book_detail_page.dart';
 import '../../data/db.dart';
 import '../../data/models.dart';
 
-/// 词书页：分组管理词书、导入 CSV/TXT 词库、导入离线词典。
+/// 词书页：书架样式展示词书（含默认艾宾浩斯阶段词书），支持新建/删除/导入 CSV。
 class BooksPage extends StatefulWidget {
   const BooksPage({super.key});
 
@@ -30,13 +33,22 @@ class _BooksPageState extends State<BooksPage>
     _load();
   }
 
+  @override
+  void dispose() {
+    _stagger.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
-    final books = await Db.instance.books();
+    // 书架只放普通词书；艾宾浩斯阶段作为词书内部分组，固定阶段词书不再上架
+    final books =
+        (await Db.instance.books()).where((b) => b.fixed != 1).toList();
     final counts = <int, int>{};
     for (final b in books) {
       final words = await Db.instance.wordsOfBook(b.id!);
       counts[b.id!] = words.length;
     }
+    if (!mounted) return;
     setState(() {
       _books = books;
       _counts = counts;
@@ -66,7 +78,58 @@ class _BooksPageState extends State<BooksPage>
     );
   }
 
-  // 导入词库入口暂时停用（已预置默认词书），原导入逻辑已随旧词典表一并移除
+  /// 导入 CSV 词库：每行「单词,释义」，默认导入到「新词」阶段词书。
+  Future<void> _importCsv() async {
+    final f = await FilePicker.pickFile(
+        type: FileType.custom, allowedExtensions: ['csv', 'txt']);
+    final path = f?.path;
+    if (path == null) return;
+    final newBookId = await Db.instance.stageBookIdByBox(0);
+    if (newBookId == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var count = 0;
+    for (final line in File(path).readAsLinesSync()) {
+      final l = line.trim();
+      if (l.isEmpty) continue;
+      final parts = l.split(',');
+      final term = parts.first.trim();
+      if (term.isEmpty) continue;
+      final def = parts.length > 1 ? parts.sublist(1).join('，').trim() : '';
+      await Db.instance.addWord(Word(
+        bookId: newBookId,
+        term: term,
+        definition: def,
+        createdAt: now,
+      ));
+      count++;
+    }
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已导入 $count 个单词到「新词」词书')));
+  }
+
+  Future<void> _deleteBook(Book b) async {
+    if (b.fixed == 1) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('默认艾宾浩斯词书不可删除')));
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('删除「${b.name}」？'),
+        content: const Text('词书内的单词将一并删除。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await Db.instance.deleteBook(b.id!);
+    await _load();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -76,53 +139,24 @@ class _BooksPageState extends State<BooksPage>
         title: const Text('词书'),
         backgroundColor: Colors.transparent,
         scrolledUnderElevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.upload_file_outlined),
+            tooltip: '导入 CSV 词库（默认进「新词」）',
+            onPressed: _importCsv,
+          ),
+        ],
       ),
       body: ContentBox(
         child: _books.isEmpty
-          ? Center(child: Text('还没有词书，点右上角新建', style: theme.textTheme.titleMedium))
-          : ListView(
-              padding: EdgeInsets.fromLTRB(
-                  16, 16, 16, 16 + MediaQuery.of(context).padding.bottom),
-              children: [
-                for (var i = 0; i < _books.length; i++)
-                  StaggeredItem(
-                    controller: _stagger,
-                    index: i.clamp(0, 5),
-                    child: Card(
-                      child: ListTile(
-                        title: Text(_books[i].name,
-                            style: const TextStyle(fontSize: 20)),
-                        subtitle: Text('${_counts[_books[i].id] ?? 0} 词'),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            // 导入词库入口暂时停用（已预置默认词书）
-                            IconButton(
-                              icon: const Icon(Icons.file_upload_outlined),
-                              tooltip: '导入词库（暂时停用）',
-                              onPressed: null,
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.delete_outline),
-                              onPressed: () async {
-                                await Db.instance.deleteBook(_books[i].id!);
-                                await _load();
-                              },
-                            ),
-                          ],
-                        ),
-                        onTap: () async {
-                          // 进入词书详情：查看/搜索/删除单词
-                          await Navigator.of(context).push(MaterialPageRoute(
-                            builder: (_) => BookDetailPage(book: _books[i]),
-                          ));
-                          await _load();
-                        },
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+            ? Center(
+                child: Text('书架空空如也，点右上角导入或新建',
+                    style: theme.textTheme.titleMedium))
+            : ListView(
+                padding: EdgeInsets.fromLTRB(
+                    16, 16, 16, 16 + MediaQuery.of(context).padding.bottom),
+                children: [_shelf(theme)],
+              ),
       ),
       floatingActionButton: Padding(
         // extendBody 后内层页面延伸到导航栏后面，FAB 需要额外抬升
@@ -130,6 +164,165 @@ class _BooksPageState extends State<BooksPage>
         child: FloatingActionButton(
           onPressed: _addBook,
           child: const Icon(Icons.add),
+        ),
+      ),
+    );
+  }
+
+  /// 书架：每层放两本"书"，层与层之间是木质搁板。
+  Widget _shelf(ThemeData theme) {
+    const palette = [
+      Color(0xFFB5651D), // 赤陶棕
+      Color(0xFF8D6E63),
+      Color(0xFFA1887F),
+      Color(0xFF6D4C41),
+      Color(0xFFBCAAA4),
+    ];
+    // 折叠屏/平板宽屏放更多本，保持封面不至于过大
+    final columns = Responsive.isWide(context) ? 6 : 3;
+    final rows = <List<Book>>[];
+    for (var i = 0; i < _books.length; i += columns) {
+      rows.add(_books.sublist(i, (i + columns).clamp(0, _books.length)));
+    }
+    return Column(
+      children: [
+        for (var r = 0; r < rows.length; r++) ...[
+          StaggeredItem(
+            controller: _stagger,
+            index: r.clamp(0, 5),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (var c = 0; c < columns; c++) ...[
+                  Expanded(
+                    child: c < rows[r].length
+                        ? _bookCover(
+                            theme, rows[r][c], palette[r % palette.length])
+                        : const SizedBox(),
+                  ),
+                  if (c < columns - 1) const SizedBox(width: 10),
+                ],
+              ],
+            ),
+          ),
+          // 木质搁板：拟物突出——顶面高光 + 前立面厚度 + 底部投影
+          Container(
+            margin: const EdgeInsets.fromLTRB(0, 10, 0, 24),
+            child: Column(
+              children: [
+                // 板面（顶面）：浅木色高光
+                Container(
+                  height: 5,
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  decoration: const BoxDecoration(
+                    borderRadius:
+                        BorderRadius.vertical(top: Radius.circular(4)),
+                    gradient: LinearGradient(colors: [
+                      Color(0xFFB79B8E),
+                      Color(0xFFA1887F),
+                      Color(0xFFB79B8E),
+                    ]),
+                  ),
+                ),
+                // 板缘（前立面）：深木色厚度
+                Container(
+                  height: 10,
+                  decoration: BoxDecoration(
+                    borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(6)),
+                    gradient: const LinearGradient(colors: [
+                      Color(0xFF8D6E63),
+                      Color(0xFF5D4037),
+                      Color(0xFF8D6E63),
+                    ]),
+                    boxShadow: [
+                      BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.35),
+                          offset: const Offset(0, 5),
+                          blurRadius: 8),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// 单本"书"的封面：暖色封面 + 左侧书脊 + 词数角标。
+  Widget _bookCover(ThemeData theme, Book b, Color color) {
+    final isFixed = b.fixed == 1;
+    return GestureDetector(
+      onTap: () async {
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => BookDetailPage(book: b),
+        ));
+        await _load();
+      },
+      onLongPress: () => _deleteBook(b),
+      child: AspectRatio(
+        // 封面比例 A4（210:297 ≈ 1:1.414），随书架宽度自适应
+        aspectRatio: 210 / 297,
+        child: Container(
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(4),
+              topRight: Radius.circular(14),
+              bottomRight: Radius.circular(14),
+              bottomLeft: Radius.circular(4),
+            ),
+            border: Border(
+              left: BorderSide(
+                  color: Colors.black.withValues(alpha: 0.25), width: 6),
+            ),
+            boxShadow: [
+              BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.18),
+                  offset: const Offset(3, 4),
+                  blurRadius: 8),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 16, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (isFixed)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text('内置 · 艾宾浩斯',
+                        style: TextStyle(
+                            fontSize: 10,
+                            color: Colors.white.withValues(alpha: 0.8))),
+                  ),
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      b.name,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 17,
+                          height: 1.3),
+                    ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.bottomRight,
+                  child: Text('${_counts[b.id] ?? 0} 词',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.white.withValues(alpha: 0.85))),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
