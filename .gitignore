@@ -48,3 +48,4 @@ app.*.map.json
 .widget_preview/
 devtools_options.yaml
 .security/scan-config.json
+.atomcode/

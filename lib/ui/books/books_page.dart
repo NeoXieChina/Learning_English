@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/dict_import_banner.dart';
 import '../widgets/responsive.dart';
 import '../widgets/staggered_item.dart';
 import 'book_detail_page.dart';
 import '../../data/db.dart';
 import '../../data/models.dart';
+import '../../data/preset_books.dart';
 
 /// 词书页：书架样式展示词书（含默认艾宾浩斯阶段词书），支持新建/删除/导入 CSV。
 class BooksPage extends StatefulWidget {
@@ -82,6 +84,74 @@ class _BooksPageState extends State<BooksPage>
   }
 
   /// 导入 CSV 词库：每行「单词,释义」，默认导入到「新词」阶段词书。
+  /// 导入入口：选择导入自定义文件（txt/csv）还是预置词书。
+  Future<void> _importMenu() async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('选择导入方式'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.file_upload_outlined),
+              title: const Text('导入自定义文件'),
+              subtitle: const Text('txt/csv 词库，导入「新词」词书'),
+              onTap: () => Navigator.pop(ctx, 'custom'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.auto_stories_outlined),
+              title: const Text('导入预置词书'),
+              subtitle: const Text('初中/高中/四级/六级/考研/托福/SAT'),
+              onTap: () => Navigator.pop(ctx, 'preset'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == 'custom') {
+      await _importCsv();
+    } else if (choice == 'preset') {
+      await _importPreset();
+    }
+  }
+
+  /// 导入预置词书：列出内置词库，点选导入（只存单词，释义查默认词典）。
+  Future<void> _importPreset() async {
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('选择预置词书'),
+            ),
+            for (final e in PresetBooks.manifest.entries)
+              ListTile(
+                title: Text(e.value),
+                onTap: () => Navigator.pop(ctx, e.value),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null) return;
+    final asset =
+        PresetBooks.manifest.entries.firstWhere((e) => e.value == chosen).key;
+    // 导入进度由页面顶部横幅展示，导入按钮同时置灰
+    final ok = await PresetBooks.import(asset, chosen);
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(ok ? '已导入「$chosen」' : '「$chosen」已存在，无需重复导入')));
+  }
+
   Future<void> _importCsv() async {
     final f = await FilePicker.pickFile(
         type: FileType.custom, allowedExtensions: ['csv', 'txt']);
@@ -143,23 +213,38 @@ class _BooksPageState extends State<BooksPage>
         backgroundColor: Colors.transparent,
         scrolledUnderElevation: 0,
         actions: [
-          IconButton(
-            icon: const Icon(Icons.upload_file_outlined),
-            tooltip: '导入 CSV 词库（默认进「新词」）',
-            onPressed: _importCsv,
+          // 词书导入期间置灰，避免重复操作
+          ValueListenableBuilder<String?>(
+            valueListenable: BookImport.current,
+            builder: (context, importing, _) => IconButton(
+              icon: const Icon(Icons.upload_file_outlined),
+              tooltip: importing != null ? '导入进行中，请稍候' : '导入',
+              onPressed: importing != null ? null : _importMenu,
+            ),
           ),
         ],
       ),
       body: ContentBox(
-        child: _books.isEmpty
-            ? Center(
-                child: Text('书架空空如也，点右上角导入或新建',
-                    style: theme.textTheme.titleMedium))
-            : ListView(
-                padding: EdgeInsets.fromLTRB(
-                    16, 16, 16, 16 + MediaQuery.of(context).padding.bottom),
-                children: [_shelf(theme)],
-              ),
+        child: Column(
+          children: [
+            // 词典导入进度横幅（空闲时自动隐藏）
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: DictImportBanner(),
+            ),
+            Expanded(
+              child: _books.isEmpty
+                  ? Center(
+                      child: Text('书架空空如也，点右上角导入或新建',
+                          style: theme.textTheme.titleMedium))
+                  : ListView(
+                      padding: EdgeInsets.fromLTRB(
+                          16, 16, 16, 16 + MediaQuery.of(context).padding.bottom),
+                      children: [_shelf(theme)],
+                    ),
+            ),
+          ],
+        ),
       ),
       floatingActionButton: Padding(
         // extendBody 下页面内拿不到系统底部内边距，用 HomeShell 传入的高度避让

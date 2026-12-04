@@ -28,6 +28,12 @@ class _BookDetailPageState extends State<BookDetailPage> {
   List<Word> _words = [];
   String _query = '';
   bool _loaded = false;
+  // 默认词典释义（term 小写 -> 内容），批量异步加载
+  final Map<String, String> _dictDefs = {};
+
+  // 懒加载扁平条目（字母头, 单词）与各字母的估算滚动偏移
+  List<(String?, Word?)> _flatItems = [];
+  final Map<String, double> _letterOffsets = {};
 
   // 排序：0 a-z正序 / 1 a-z逆序 / 2 添加时间正序 / 3 添加时间逆序 / 4 乱序
   int _sortMode = 0;
@@ -65,18 +71,29 @@ class _BookDetailPageState extends State<BookDetailPage> {
       _words = words;
       _loaded = true;
     });
-    // 从内置词典补全音标（后台进行，完成后刷新）
+    // 从内置结构化词典批量补全音标与释义（一次批量查询）
+    final entries =
+        await StructuredDictionary.instance.lookupMany(words.map((w) => w.term));
     for (final w in words) {
-      if (_phonetics.containsKey(w.term)) continue;
-      final entry = await StructuredDictionary.instance.lookup(w.term);
-      final p = entry?.phonetic ?? '';
+      final e = entries[w.term.toLowerCase()];
+      if (e == null) continue;
+      final p = e.phonetic;
       if (p.isNotEmpty) _phonetics[w.term] = p;
-      if (!mounted) return;
-      setState(() {});
+      final d =
+          e.senses.map((s) => s.definition).where((t) => t.isNotEmpty).join(';');
+      if (d.isNotEmpty) _dictDefs[w.term.toLowerCase()] = d;
     }
+    if (!mounted) return;
+    setState(() {});
   }
 
+  // 过滤+排序结果缓存：仅在查询/排序/数据变化时重算（7500 词排序每次约 150ms）
+  List<Word> _filteredCache = const [];
+  Object? _filteredCacheKey;
+
   List<Word> get _filtered {
+    final key = Object.hash(_query, _sortMode, _shuffleSeed, identityHashCode(_words));
+    if (_filteredCacheKey == key) return _filteredCache;
     var list = _query.isEmpty
         ? List<Word>.from(_words)
         : _words
@@ -96,7 +113,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
       case 4:
         list.shuffle(Random(_shuffleSeed));
     }
-    return list;
+    _filteredCacheKey = key;
+    return _filteredCache = list;
   }
 
   // 排序方式的名称（与 _sortMode 索引对应）
@@ -481,6 +499,20 @@ class _BookDetailPageState extends State<BookDetailPage> {
     }
     final letters = sections.keys.toList();
 
+    // 扁平化条目（字母头 + 单词），并估算各字母条目的滚动偏移（懒加载跳转用）
+    _flatItems = [
+      for (final letter in letters) ...[
+        (letter, null),
+        ...[for (final w in sections[letter]!) (null, w)],
+      ],
+    ];
+    var acc = 0.0;
+    _letterOffsets.clear();
+    for (final (letter, _) in _flatItems) {
+      if (letter != null) _letterOffsets[letter] = acc;
+      acc += letter != null ? 34.0 : 80.0;
+    }
+
     return Column(
       children: [
         // 阶段页签
@@ -508,16 +540,20 @@ class _BookDetailPageState extends State<BookDetailPage> {
                       style: theme.textTheme.titleMedium))
               : Stack(
                   children: [
-                    ListView(
+                    ListView.builder(
                       controller: _listCtrl,
                       padding: EdgeInsets.fromLTRB(
                           16,
                           8,
                           16,
                           16 + MediaQuery.paddingOf(context).bottom + 56),
-                      children: [
-                        for (final letter in letters) ...[
-                          Padding(
+                      itemCount: _flatItems.length,
+                      // 大列表优化：关闭自动保活，减少子项开销
+                      addAutomaticKeepAlives: false,
+                      itemBuilder: (context, i) {
+                        final (letter, w) = _flatItems[i];
+                        if (letter != null) {
+                          return Padding(
                             key: _letterKeys[letter] ??= GlobalKey(),
                             padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
                             child: Text(letter,
@@ -525,11 +561,13 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                     fontWeight: FontWeight.w700,
                                     fontSize: 14,
                                     color: theme.colorScheme.primary)),
-                          ),
-                          for (final w in sections[letter]!)
-                            _wordTile(theme, w),
-                        ],
-                      ],
+                          );
+                        }
+                        // 重绘边界：单词卡片重绘时不影响列表其他部分
+                        return RepaintBoundary(
+                          child: _wordTile(theme, w!),
+                        );
+                      },
                     ),
                     // 右侧首字母固定跳转条
                     Positioned(
@@ -559,6 +597,20 @@ class _BookDetailPageState extends State<BookDetailPage> {
                 if (ctx != null) {
                   Scrollable.ensureVisible(ctx,
                       duration: const Duration(milliseconds: 250));
+                  return;
+                }
+                // 懒加载未构建该分组：先按估算偏移跳过去，目标构建后再精确校正
+                final off = _letterOffsets[l];
+                if (off != null && _listCtrl.hasClients) {
+                  _listCtrl.jumpTo(
+                      off.clamp(0.0, _listCtrl.position.maxScrollExtent));
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    final c = _letterKeys[l]?.currentContext;
+                    if (c != null) {
+                      Scrollable.ensureVisible(c,
+                          duration: const Duration(milliseconds: 250));
+                    }
+                  });
                 }
               },
               child: Padding(
@@ -608,20 +660,29 @@ class _BookDetailPageState extends State<BookDetailPage> {
                 )
               : null,
           title: _displayMode == 0
-              ? Text(w.definition.isEmpty ? '（无释义）' : w.definition,
+              ? Text(() {
+                  final d = _dictDefs[w.term.toLowerCase()] ?? w.definition;
+                  return d.isEmpty ? '（无释义）' : d;
+                }(),
                   maxLines: 2, overflow: TextOverflow.ellipsis)
               : _displayMode == 2
                   ? Row(
                       crossAxisAlignment: CrossAxisAlignment.baseline,
                       textBaseline: TextBaseline.alphabetic,
                       children: [
-                        Text(w.term,
-                            style: const TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w600)),
+                        Expanded(
+                          child: Text(w.term,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w600)),
+                        ),
                         if (ph != null) ...[
                           const SizedBox(width: 8),
                           Text('/$ph/',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                   fontSize: 13,
                                   fontStyle: FontStyle.italic,

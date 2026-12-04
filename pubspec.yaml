@@ -75,6 +75,8 @@ flutter:
 
   assets:
     - assets/dict/dict.jsonl
+    - assets/dicts/
+    - assets/books/
 
   fonts:
     - family: SourceHanSerifCN

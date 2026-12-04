@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../audio/tts.dart';
 import '../../controllers/app_state.dart';
 import '../../data/db.dart';
+import '../../data/dict_json.dart';
 import '../../data/models.dart';
 import '../../data/srs.dart' show qualityFromBool;
 import '../widgets/responsive.dart';
@@ -26,6 +27,8 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   int? _bookScopeId; // null = 全部词书
   int? _stage; // null = 全部阶段；0-6 对应艾宾浩斯阶段
   String? _startError; // 启动失败原因，非空时页面显示错误而不是空白
+  // 默认词典释义缓存（term 小写 -> 内容），查不到时回退词库自带释义
+  final Map<String, String> _dictDefs = {};
   bool _loading = true;
   int _mode = 0;
   int _bookId = -1;
@@ -109,6 +112,17 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
         }
       }
       _quizOptions = session == null ? [] : _buildQuiz(session);
+      // 默认词典释义：批量按需查询（词典已合并进详解，直接用结构化词典）
+      final terms = session?.words.map((w) => w.term).toList() ?? const <String>[];
+      for (final t in terms) {
+        if (_dictDefs.containsKey(t.toLowerCase())) continue;
+        final entry = await StructuredDictionary.instance.lookup(t);
+        final d = entry?.senses
+            .map((s) => s.definition)
+            .where((x) => x.isNotEmpty)
+            .join(';');
+        if (d != null && d.isNotEmpty) _dictDefs[t.toLowerCase()] = d;
+      }
       // 复位翻转动画，避免停在背面状态
       _flipCtrl
         ..stop()
@@ -227,6 +241,9 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     '16天复习',
     '长期记忆',
   ];
+
+  /// 词条释义：优先默认词典内容，回退词库自带释义
+  String _defOf(Word w) => _dictDefs[w.term.toLowerCase()] ?? w.definition;
 
   List<List<String>> _buildQuiz(StudySession s) {
     // 为每个词条生成 4 个选项（同一词书其它词做干扰项）
@@ -631,7 +648,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      w.definition,
+                      _defOf(w),
                       style: theme.textTheme.bodyLarge,
                       textAlign: TextAlign.left,
                     ),

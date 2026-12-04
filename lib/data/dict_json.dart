@@ -134,6 +134,26 @@ class StructuredDictionary {
     if (jsonStr == null) return null;
     return DictEntry.fromJson(jsonDecode(jsonStr) as Map<String, dynamic>);
   }
+
+  /// 批量查词（不区分大小写）：分批 IN 查询，词书列表页用。
+  /// 返回映射键为小写单词。
+  Future<Map<String, DictEntry>> lookupMany(Iterable<String> terms) async {
+    final out = <String, DictEntry>{};
+    final lowered =
+        terms.map((t) => t.toLowerCase().trim()).toSet().toList();
+    if (lowered.isEmpty) return out;
+    const chunk = 500;
+    for (var i = 0; i < lowered.length; i += chunk) {
+      final part = lowered.sublist(i, (i + chunk).clamp(0, lowered.length));
+      final rows = await Db.instance.lookupDictJsonMany(part);
+      for (final r in rows) {
+        final o = jsonDecode(r['data'] as String) as Map<String, dynamic>;
+        final entry = DictEntry.fromJson(o);
+        out[(r['term'] as String).toLowerCase()] = entry;
+      }
+    }
+    return out;
+  }
 }
 
 /// 预置数据：默认词书 + 一批常用词（释义从内置词典补全）。

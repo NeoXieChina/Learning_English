@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../audio/tts.dart';
+import '../data/dict_json.dart';
 import '../data/models.dart';
 
 /// 连续朗读模式（参考金山词霸）。
@@ -18,6 +19,8 @@ class ContinuousPlayer {
   List<Word> _words = [];
   int _index = 0;
   bool _playing = false;
+  // 默认词典释义缓存（term 小写 -> 内容，null 表示词典未收录）
+  final Map<String, String?> _dictCache = {};
   Timer? _gapTimer;
 
   // 可调参数
@@ -103,7 +106,17 @@ class ContinuousPlayer {
       await _sleep(1);
     }
     if (mode >= 1) {
-      await Tts.instance.speakCn(_cnTextToRead(w));
+      // 结构化词典释义优先，查不到时回退词库自带释义
+      final key = w.term.toLowerCase();
+      if (!_dictCache.containsKey(key)) {
+        final entry = await StructuredDictionary.instance.lookup(w.term);
+        final d = entry?.senses
+            .map((s) => s.definition)
+            .where((t) => t.isNotEmpty)
+            .join(';');
+        _dictCache[key] = (d != null && d.isNotEmpty) ? d : null;
+      }
+      await Tts.instance.speakCn(_dictCache[key] ?? _cnTextToRead(w));
     }
   }
 

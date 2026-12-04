@@ -174,7 +174,7 @@ class _WordDetailViewState extends State<WordDetailView> {
                       ),
                     ],
                   ),
-                  // 该义项的例句（英文 + 中文，均可朗读）
+                  // 该义项的例句（编号 1. 2.，英文下划线标记，中文跟随）
                   for (var j = 0; j < senses[i].examples.length; j++)
                     Padding(
                       padding: const EdgeInsets.only(left: 8, top: 8),
@@ -185,10 +185,14 @@ class _WordDetailViewState extends State<WordDetailView> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('• ${senses[i].examples[j].en}',
-                                    style: const TextStyle(
-                                        fontStyle: FontStyle.italic,
-                                        fontSize: 15)),
+                                Text('${j + 1}. ${senses[i].examples[j].en}',
+                                    style: TextStyle(
+                                        fontSize: 15,
+                                        decoration:
+                                            TextDecoration.underline,
+                                        decorationColor: theme
+                                            .colorScheme
+                                            .onSurfaceVariant)),
                                 if (senses[i].examples[j].cn.isNotEmpty)
                                   Text(senses[i].examples[j].cn,
                                       style: TextStyle(
@@ -271,7 +275,7 @@ class _WordDetailViewState extends State<WordDetailView> {
                     const SizedBox(width: 8),
                     Expanded(
                         child: Text(extras[i].text,
-                            style: const TextStyle(fontSize: 14))),
+                            style: TextStyle(fontSize: 14))),
                   ],
                 ),
               ),

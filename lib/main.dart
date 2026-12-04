@@ -1,10 +1,10 @@
 import 'dart:ui' show ImageFilter;
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'controllers/app_state.dart';
 import 'data/dict_json.dart';

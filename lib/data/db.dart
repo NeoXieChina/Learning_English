@@ -39,7 +39,7 @@ class Db {
     }
     _db = await openDatabase(
       dbPath,
-      version: 4,
+      version: 5,
       onCreate: _onCreate,
       onUpgrade: (db, oldV, newV) async {
         await _ensureDictTable(db);
@@ -111,6 +111,13 @@ class Db {
   /// 确保默认艾宾浩斯阶段词书存在（fixed=1，不可删除）。
   Future<void> _ensureFixedBooks(Database db) async {
     final now = DateTime.now().millisecondsSinceEpoch;
+    // 旧版（v3 及更早）的 books 表没有 fixed 列，先补齐再写入
+    final cols = await db.rawQuery('PRAGMA table_info(books)');
+    final hasFixed = cols.any((c) => c['name'] == 'fixed');
+    if (!hasFixed) {
+      await db.execute(
+          'ALTER TABLE books ADD COLUMN fixed INTEGER NOT NULL DEFAULT 0');
+    }
     for (final name in _stageNames) {
       await db.execute(
           'INSERT OR IGNORE INTO books(name, createdAt, fixed) VALUES(?, ?, 1)',
@@ -157,6 +164,43 @@ class Db {
 
   Future<int> addWord(Word w) async =>
       (await database).insert('words', w.toMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
+
+  /// 同名词书是否已存在（预置词书导入幂等用）。
+  Future<bool> hasBook(String name) async {
+    final r = await (await database)
+        .query('books', where: 'name=?', whereArgs: [name], limit: 1);
+    return r.isNotEmpty;
+  }
+
+  /// 创建词书并批量写入单词。
+  /// 词书只存单词不存释义，释义在运行时由默认词典提供。
+  /// 分批事务入库，onProgress 上报进度 0~1。
+  Future<void> createBookWithTerms(String name, List<String> terms,
+      {void Function(double)? onProgress}) async {
+    final db = await database;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final bookId = await db
+        .insert('books', {'name': name, 'createdAt': now, 'fixed': 0});
+    const chunk = 500;
+    for (var i = 0; i < terms.length; i += chunk) {
+      final end = (i + chunk).clamp(0, terms.length);
+      await db.transaction((txn) async {
+        final batch = txn.batch();
+        for (final t in terms.sublist(i, end)) {
+          batch.insert('words', {
+            'bookId': bookId,
+            'term': t,
+            'definition': '',
+            'createdAt': now,
+            'box': 0,
+            'dueAt': now,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+        await batch.commit(noResult: true);
+      });
+      onProgress?.call(end / terms.length);
+    }
+  }
 
   /// 更新释义（词典补全用）。
   Future<void> updateDefinition(int id, String definition) async {
@@ -339,6 +383,23 @@ class Db {
         limit: 1);
     if (rows.isEmpty) return null;
     return rows.first['data'] as String?;
+  }
+
+  /// 批量查词典条目：分批 IN 查询，返回 [{'term':..., 'data':...}]。
+  Future<List<Map<String, Object?>>> lookupDictJsonMany(
+      List<String> terms) async {
+    const chunk = 500;
+    final out = <Map<String, Object?>>[];
+    final db = await database;
+    for (var i = 0; i < terms.length; i += chunk) {
+      final part = terms.sublist(i, (i + chunk).clamp(0, terms.length));
+      final rows = await db.query('dict_json',
+          columns: ['term', 'data'],
+          where: 'term IN (${List.filled(part.length, '?').join(",")})',
+          whereArgs: part);
+      out.addAll(rows);
+    }
+    return out;
   }
 
   /// 前缀联想：按 term 前缀匹配词典词条，最多返回 20 条（小写）。

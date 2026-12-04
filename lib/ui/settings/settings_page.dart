@@ -9,6 +9,7 @@ import '../../controllers/app_state.dart';
 import '../../data/db.dart';
 import '../../io/file_io.dart';
 import '../widgets/responsive.dart';
+import '../widgets/dict_import_banner.dart';
 import '../widgets/staggered_item.dart';
 import '../widgets/title_view.dart';
 
@@ -48,6 +49,8 @@ class _SettingsPageState extends State<SettingsPage>
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.of(context).padding.bottom),
       children: [
+        // 词典导入进度横幅（空闲时自动隐藏）
+        const DictImportBanner(),
         StaggeredItem(
           controller: _stagger,
           index: 0,
@@ -127,9 +130,7 @@ class _SettingsPageState extends State<SettingsPage>
               child: ListTile(
                 leading: const Icon(Icons.menu_book_outlined),
                 title: const Text('内置词典'),
-                subtitle: const Text('已内置「简明英汉词典」，导入功能暂时停用'),
-                // 暂时停用离线词典导入（已预置 powerword 词典）
-                // onTap: _importDictionary,
+                subtitle: const Text('结构化详解词典，含音标/义项/例句'),
               ),
             ),
           ]),
