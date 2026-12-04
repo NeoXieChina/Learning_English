@@ -20,7 +20,8 @@ class StudyPage extends StatefulWidget {
 class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   StudySession? _session;
   int _forwardCount = 0; // 向前（记得）次数：进度条只统计向前
-  int _phase = 0; // 0 学习新词 / 1 复习到期词推进
+  int? _bookScopeId; // null = 全部词书
+  int? _stage; // null = 全部阶段；0-6 对应艾宾浩斯阶段
   bool _loading = true;
   int _mode = 0;
   int _bookId = -1;
@@ -71,7 +72,33 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     }
     _bookId = bookId;
     _bookName = books.firstWhere((b) => b.id == bookId).name;
-    final session = await buildSession(phase: _phase);
+    var session = await buildSession(bookId: _bookScopeId, stage: _stage);
+    // 所选部分没有内容时，询问是否跳到最近的未学完部分
+    if (session == null) {
+      final alt = await _nearestUnfinishedStage();
+      if (alt != null && alt != _stage) {
+        if (!mounted) return;
+        final go = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('所选部分已完成'),
+            content: Text('是否切换到「${_stageNames[alt]}」继续学习？'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('留在当前')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('切换过去')),
+            ],
+          ),
+        );
+        if (go == true) {
+          setState(() => _stage = alt);
+          session = await buildSession(bookId: _bookScopeId, stage: alt);
+        }
+      }
+    }
     _quizOptions = session == null ? [] : _buildQuiz(session);
     // 复位翻转动画，避免停在背面状态
     _flipCtrl
@@ -88,11 +115,13 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     });
   }
 
-  /// 点词书名：弹出词书列表切换学习词书。
+  /// 点词书名：弹出词书列表（含「全部词书」）。
   Future<void> _pickBook() async {
-    final books = await Db.instance.books();
+    // 固定阶段词书不参与选择（阶段在词书内部）
+    final books =
+        (await Db.instance.books()).where((b) => b.fixed != 1).toList();
     if (!mounted) return;
-    final chosen = await showModalBottomSheet<Book>(
+    final chosenId = await showModalBottomSheet<int>(
       context: context,
       builder: (ctx) => SafeArea(
         child: ListView(
@@ -102,25 +131,96 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
               padding: EdgeInsets.all(16),
               child: Text('选择词书'),
             ),
+            ListTile(
+              leading: const Icon(Icons.all_inclusive),
+              title: const Text('全部词书'),
+              trailing: _bookScopeId == null ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(ctx, -1),
+            ),
             for (final b in books)
               ListTile(
                 title: Text(b.name),
-                trailing: b.id == _bookId ? const Icon(Icons.check) : null,
-                onTap: () => Navigator.pop(ctx, b),
+                trailing: b.id == _bookScopeId ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.pop(ctx, b.id),
               ),
           ],
         ),
       ),
     );
-    if (chosen == null || chosen.id == null) return;
-    AppState.instance.currentBookId = chosen.id!;
-    await AppState.instance.save();
-    setState(() {
-      _bookId = chosen.id!;
-      _bookName = chosen.name;
-    });
+    if (chosenId == null) return;
+    if (chosenId == -1) {
+      _bookScopeId = null;
+      _bookName = '全部词书';
+    } else {
+      _bookScopeId = chosenId;
+      AppState.instance.currentBookId = chosenId;
+      await AppState.instance.save();
+      _bookName = books.firstWhere((b) => b.id == chosenId).name;
+    }
     await _start();
   }
+
+  /// 找距离当前阶段最近的、还有未学完内容的阶段（环形搜索）。
+  Future<int?> _nearestUnfinishedStage() async {
+    final end = AppState.instance.endOfTodayMs();
+    final due = await Db.instance.dueWordsAll(end);
+    final newWords = await Db.instance.newWordsAll();
+    bool inScope(Word w) => _bookScopeId == null || w.bookId == _bookScopeId;
+    int count(int stage) {
+      if (stage == 0) {
+        return newWords.where(inScope).where((w) => w.box == 0).length;
+      }
+      return due
+          .where(inScope)
+          .where((w) => w.box.clamp(0, 6) == stage)
+          .length;
+    }
+
+    final cur = _stage ?? 0;
+    for (var off = 1; off <= _stageNames.length; off++) {
+      final s = (cur + off) % _stageNames.length;
+      if (count(s) > 0) return s;
+    }
+    return null;
+  }
+
+  /// 点学习部分：弹出阶段列表（含「全部」）。
+  Future<void> _pickStage() async {
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('选择学习部分'),
+            ),
+            for (var i = -1; i < _stageNames.length; i++)
+              ListTile(
+                title: Text(i == -1 ? '全部' : _stageNames[i]),
+                trailing: (_stage ?? -1) == i ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.pop(ctx, i),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null) return;
+    setState(() => _stage = chosen == -1 ? null : chosen);
+    await _start();
+  }
+
+  /// 艾宾浩斯阶段名（下标与单词 box 对应，6 = 长期记忆）。
+  static const _stageNames = [
+    '新词',
+    '1天复习',
+    '2天复习',
+    '4天复习',
+    '8天复习',
+    '16天复习',
+    '长期记忆',
+  ];
 
   List<List<String>> _buildQuiz(StudySession s) {
     // 为每个词条生成 4 个选项（同一词书其它词做干扰项）
@@ -220,6 +320,13 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
             const Text('今日已完成，休息一下', style: TextStyle(fontSize: 22)),
             const SizedBox(height: 8),
             Text('新词与复习都安排完了，明天见', style: theme.textTheme.bodyMedium),
+            const SizedBox(height: 24),
+            // 学完后仍可切换词书继续学习
+            FilledButton.icon(
+              onPressed: _pickBook,
+              icon: const Icon(Icons.swap_horiz),
+              label: const Text('切换词书'),
+            ),
           ],
         ),
       );
@@ -256,23 +363,29 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '${s.index + 1}/${s.total}  ${_phase == 0 ? "学习新词" : "复习到期词"}',
+                  '${s.index + 1}/${s.total}  ${_stage == null ? "全部" : _stageNames[_stage!]}',
                   style: theme.textTheme.bodySmall,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              // 学习/复习阶段切换
-              IconButton(
-                icon: Icon(_phase == 0 ? Icons.school_outlined : Icons.replay),
-                iconSize: 20,
-                color: _phase == 1
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurfaceVariant,
-                tooltip: _phase == 0 ? '当前：学习（点按切复习）' : '当前：复习（点按切学习）',
-                onPressed: () async {
-                  setState(() => _phase = _phase == 0 ? 1 : 0);
-                  await _start();
-                },
+              // 学习部分（阶段）选择
+              GestureDetector(
+                onTap: _pickStage,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.filter_list,
+                        size: 16, color: theme.colorScheme.primary),
+                    const SizedBox(width: 2),
+                    Text(_stage == null ? '全部' : _stageNames[_stage!],
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: theme.colorScheme.primary)),
+                    Icon(Icons.keyboard_arrow_down,
+                        size: 16, color: theme.colorScheme.primary),
+                  ],
+                ),
               ),
               _modeIcon(0, Icons.style_outlined, Icons.style, '翻卡'),
               _modeIcon(1, Icons.rule_outlined, Icons.rule, '选择'),

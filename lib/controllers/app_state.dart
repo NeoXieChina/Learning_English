@@ -108,24 +108,32 @@ Future<void> moveWordToStage(Word w, int newBox) async {
   await db.update('words', {'bookId': stageId}, where: 'id=?', whereArgs: [w.id]);
 }
 
-/// 组建学习会话。
-/// phase 0 = 学习：全库新词（截断到每日新词上限）；
-/// phase 1 = 复习：全库到期词（截断到每日复习上限）。
-Future<StudySession?> buildSession({int phase = 0}) async {
+/// 组建学习会话：先选词书（null = 全部词书），再选学习部分（null = 全部阶段）。
+/// stage 0 = 新词；1-5 = 各复习阶段；6 = 长期记忆（box>=6）。
+Future<StudySession?> buildSession({int? bookId, int? stage}) async {
   final state = AppState.instance;
   final end = state.endOfTodayMs();
   final (newDone, reviewDone) = await state.todayProgress();
   final words = <Word>[];
   final isNew = <bool>[];
-  if (phase == 1) {
-    final due = await Db.instance.dueWordsAll(end);
+
+  bool inScope(Word w) => bookId == null || w.bookId == bookId;
+  bool inStage(Word w) => stage == null || w.box.clamp(0, 6) == stage;
+
+  // 复习部分：到期词（阶段=全部时也包含在内，排在前面）
+  if (stage == null || stage >= 1) {
+    final due =
+        (await Db.instance.dueWordsAll(end)).where(inScope).where(inStage).toList();
     final reviewQuota = (state.dailyReviewLimit - reviewDone).clamp(0, due.length);
     for (final w in due.take(reviewQuota)) {
       words.add(w);
       isNew.add(false);
     }
-  } else {
-    final newWords = await Db.instance.newWordsAll();
+  }
+  // 新词部分
+  if (stage == null || stage == 0) {
+    final newWords =
+        (await Db.instance.newWordsAll()).where(inScope).where(inStage).toList();
     final newQuota = (state.dailyNewLimit - newDone).clamp(0, newWords.length);
     for (final w in newWords.take(newQuota)) {
       words.add(w);

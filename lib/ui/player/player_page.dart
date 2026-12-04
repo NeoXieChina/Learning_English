@@ -27,9 +27,24 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _playing = false;
   StreamSubscription<int>? _sub;
   List<Book> _books = [];
-  int _bookId = -1;
   // 播放顺序：0 顺序循环 / 1 乱序循环 / 2 单次
   int _orderMode = 0;
+  // 朗读范围：词书（null = 全部词书）+ 阶段（null = 全部阶段）
+  int? _bookScopeId;
+  int? _stage;
+  // 朗读排序：0 字母升序 / 1 字母降序 / 2 乱序
+  int _readSort = 0;
+
+  /// 阶段名（下标与单词 box 对应，6 = 长期记忆）。
+  static const _stageNames = [
+    '新词',
+    '1天复习',
+    '2天复习',
+    '4天复习',
+    '8天复习',
+    '16天复习',
+    '长期记忆',
+  ];
 
   @override
   void initState() {
@@ -52,31 +67,34 @@ class _PlayerPageState extends State<PlayerPage> {
     p.repeatsPerWord = sp.getInt('playerRepeats') ?? p.repeatsPerWord;
     p.gapSeconds = sp.getInt('playerGap') ?? p.gapSeconds;
     p.loop = sp.getBool('playerLoop') ?? p.loop;
-    _books = await Db.instance.books();
-    if (_books.isEmpty) {
-      setState(() {
-        _words = [];
-        _bookId = -1;
-      });
-      return;
-    }
-    // 恢复上次朗读的词书；无效则用第一本
-    var bookId = sp.getInt('playerBookId') ?? -1;
-    if (_books.every((b) => b.id != bookId)) bookId = _books.first.id!;
-    await _loadBook(bookId);
+    _books = (await Db.instance.books()).where((b) => b.fixed != 1).toList();
+    await _reload();
     // 预绑定系统 TTS 引擎，避免首次点播放时等待绑定
     unawaited(Tts.instance.warmUp());
   }
 
-  Future<void> _loadBook(int bookId) async {
-    final words = await Db.instance.wordsOfBook(bookId);
+  /// 按当前范围（词书/阶段）与朗读排序重载词表。
+  /// [startIndex] 为起始位置下标，默认 0 = 范围内第一个。
+  Future<void> _reload({int startIndex = 0}) async {
+    final all = await Db.instance.allWords();
+    var words = all
+        .where((w) =>
+            (_bookScopeId == null || w.bookId == _bookScopeId) &&
+            (_stage == null || w.box.clamp(0, 6) == _stage))
+        .toList();
+    switch (_readSort) {
+      case 0:
+        words.sort((a, b) => a.term.compareTo(b.term));
+      case 1:
+        words.sort((a, b) => b.term.compareTo(a.term));
+      case 2:
+        words.shuffle();
+    }
+    if (!mounted) return;
     setState(() {
-      _bookId = bookId;
       _words = words;
-      _index = 0;
+      _index = words.isEmpty ? 0 : startIndex.clamp(0, words.length - 1);
     });
-    final sp = await SharedPreferences.getInstance();
-    await sp.setInt('playerBookId', bookId);
   }
 
   @override
@@ -175,39 +193,94 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  /// 菜单：切换词书、选择起始单词
+  /// 顶部选择菜单：词书 / 部分 / 朗读排序。
+  Widget _scopeBar(ThemeData theme) {
+    final bookName = _bookScopeId == null
+        ? '全部词书'
+        : (_books.where((b) => b.id == _bookScopeId).firstOrNull?.name ??
+            '全部词书');
+    final sortLabel = _readSort == 0
+        ? '字母升序'
+        : _readSort == 1
+            ? '字母降序'
+            : '乱序';
+    Widget chip(IconData icon, String label, String value, VoidCallback onTap) {
+      return Expanded(
+        child: GestureDetector(
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest
+                  .withValues(alpha: 0.4),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 13, color: theme.colorScheme.primary),
+                    const SizedBox(width: 4),
+                    Text(label,
+                        style: TextStyle(
+                            fontSize: 10,
+                            color: theme.colorScheme.onSurfaceVariant)),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.onSurface)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Row(
+        children: [
+          chip(Icons.menu_book_outlined, '词书', bookName, _pickBookScope),
+          const SizedBox(width: 8),
+          chip(Icons.filter_list, '部分',
+              _stage == null ? '全部' : _stageNames[_stage!], _pickStage),
+          const SizedBox(width: 8),
+          chip(Icons.sort_by_alpha, '排序', sortLabel, _cycleReadSort),
+        ],
+      ),
+    );
+  }
+
+  /// 循环切换朗读排序：字母升序 → 字母降序 → 乱序。
+  Future<void> _cycleReadSort() async {
+    setState(() => _readSort = (_readSort + 1) % 3);
+    await _reload();
+  }
+
+  /// 菜单：选择开始位置。
   Future<void> _showWordMenu() async {
     await showModalBottomSheet(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => SizedBox(
-          height: MediaQuery.of(ctx).size.height * 0.65,
+          height: MediaQuery.of(ctx).size.height * 0.55,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Padding(
-                padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-                child: Text('切换词书'),
-              ),
-              for (final b in _books)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.menu_book_outlined),
-                  title: Text(b.name),
-                  trailing: _bookId == b.id ? const Icon(Icons.check) : null,
-                  onTap: () async {
-                    await _loadBook(b.id!);
-                    setSheet(() {});
-                  },
-                ),
-              const Divider(height: 1),
-              const Padding(
                 padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-                child: Text('选择起始单词'),
+                child: Text('选择开始位置（不选则从第一个开始）'),
               ),
               Expanded(
                 child: _words.isEmpty
-                    ? const Center(child: Text('该词书暂无单词'))
+                    ? const Center(child: Text('暂无单词'))
                     : ListView.builder(
                         itemCount: _words.length,
                         itemBuilder: (ctx, i) => ListTile(
@@ -230,6 +303,68 @@ class _PlayerPageState extends State<PlayerPage> {
         ),
       ),
     );
+  }
+
+  /// 选择词书范围：全部词书或单个词书。
+  Future<void> _pickBookScope() async {
+    if (!mounted) return;
+    final chosenId = await showModalBottomSheet<int>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('选择词书'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.all_inclusive),
+              title: const Text('全部词书'),
+              trailing: _bookScopeId == null ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(ctx, -1),
+            ),
+            for (final b in _books)
+              ListTile(
+                title: Text(b.name),
+                trailing: b.id == _bookScopeId ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.pop(ctx, b.id),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosenId == null) return;
+    setState(() => _bookScopeId = chosenId == -1 ? null : chosenId);
+    await _reload();
+  }
+
+  /// 选择朗读部分：全部或某个艾宾浩斯阶段。
+  Future<void> _pickStage() async {
+    if (!mounted) return;
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('选择朗读部分'),
+            ),
+            for (var i = -1; i < _stageNames.length; i++)
+              ListTile(
+                title: Text(i == -1 ? '全部' : _stageNames[i]),
+                trailing: (_stage ?? -1) == i ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.pop(ctx, i),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null) return;
+    setState(() => _stage = chosen == -1 ? null : chosen);
+    await _reload();
   }
 
   @override
@@ -263,6 +398,8 @@ class _PlayerPageState extends State<PlayerPage> {
         },
         child: Column(
           children: [
+            // 顶部选择菜单：词书 / 部分 / 朗读排序
+            _scopeBar(Theme.of(context)),
             // 单词与释义：占满剩余空间，超长时可上下滚动
             Expanded(
               child: Center(
@@ -349,10 +486,10 @@ class _PlayerPageState extends State<PlayerPage> {
                     onPressed: () => _switchTo(_index + 1),
                   ),
                   const SizedBox(width: 8),
-                  // 菜单：切换词书、选择起始单词
+                  // 选择开始位置
                   IconButton(
                     icon: const Icon(Icons.menu_book_outlined, size: 28),
-                    tooltip: '切换词书 / 选择起始单词',
+                    tooltip: '选择开始位置',
                     onPressed: _showWordMenu,
                   ),
                 ],

@@ -262,6 +262,12 @@ class Db {
     return rows.map(Word.fromMap).toList();
   }
 
+  /// 全库单词（跨词书）。
+  Future<List<Word>> allWords() async {
+    final rows = await (await database).query('words', orderBy: 'createdAt');
+    return rows.map(Word.fromMap).toList();
+  }
+
   /// 全库到期复习词（box>=1 且 dueAt<=endOfTodayMs）。
   Future<List<Word>> dueWordsAll(int endOfTodayMs) async {
     final rows = await (await database).query('words',
