@@ -2,12 +2,11 @@ import 'dart:ui' show ImageFilter;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, kDebugMode;
+    show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'controllers/app_state.dart';
-import 'data/db.dart';
 import 'data/dict_json.dart';
 import 'ui/books/books_page.dart';
 import 'ui/dict/dict_page.dart';
@@ -31,8 +30,6 @@ void main() async {
   await AppState.instance.load();
   // 首次启动：导入内置词典 + 预置默认词书
   await Seed.ensureSeeded();
-  // 调试：导入虚拟学习数据（含各 SRS 阶段到期词），正式版移除此调用
-  if (kDebugMode) await Db.instance.seedDebugData();
   // 首次启动先显示引导页；之后启动直接进入主界面
   final sp = await SharedPreferences.getInstance();
   final onboarded = sp.getBool('onboardingDone') ?? false;
@@ -184,6 +181,10 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
+  // 系统手势条高度：只在首次依赖变化时采集一次，
+  // 避免 extendBody 注入的导航栏高度与页面避让形成循环放大
+  double _bottomInset = 0;
+  bool _insetCaptured = false;
 
   static const _icons = [
     Icons.school_outlined,
@@ -195,14 +196,23 @@ class _HomeShellState extends State<HomeShell> {
   static const _labels = ['学习', '朗读', '查词', '词书', '我的'];
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_insetCaptured) {
+      _insetCaptured = true;
+      _bottomInset = MediaQuery.paddingOf(context).bottom;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final pages = [
-      StudyPage(),
-      // 传入悬浮 tab 栏让出的高度（手势条 + 60 高 + 12 间距），供底部按钮避让
-      PlayerPage(bottomGap: MediaQuery.paddingOf(context).bottom + 72),
+      StudyPage(bottomGap: _bottomInset + 72),
+      // 传入悬浮 tab 栏让出的高度（手势条 + 72 高 + 12 间距），供底部按钮避让
+      PlayerPage(bottomGap: _bottomInset + 72),
       DictPage(),
-      BooksPage(),
+      BooksPage(bottomGap: _bottomInset + 72),
       MinePage(),
     ];
     // 热重载后 _tab 可能残留越界旧值（如曾指向已移除的统计/设置）
@@ -215,7 +225,7 @@ class _HomeShellState extends State<HomeShell> {
           : SafeArea(top: true, bottom: false, child: pages[tab]),
       // 悬浮 tab 栏：圆角胶囊、带投影；折叠屏/平板保持与手机一致的胶囊长度
       bottomNavigationBar: Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 12),
+        padding: EdgeInsets.only(bottom: _bottomInset + 12),
         child: Align(
           alignment: Alignment.bottomCenter,
           child: SizedBox(

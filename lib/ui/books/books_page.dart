@@ -11,7 +11,10 @@ import '../../data/models.dart';
 
 /// 词书页：书架样式展示词书（含默认艾宾浩斯阶段词书），支持新建/删除/导入 CSV。
 class BooksPage extends StatefulWidget {
-  const BooksPage({super.key});
+  const BooksPage({super.key, required this.bottomGap});
+
+  /// 悬浮 tab 栏让出的底部高度（由 HomeShell 计算传入）
+  final double bottomGap;
 
   @override
   State<BooksPage> createState() => _BooksPageState();
@@ -159,8 +162,8 @@ class _BooksPageState extends State<BooksPage>
               ),
       ),
       floatingActionButton: Padding(
-        // extendBody 后内层页面延伸到导航栏后面，FAB 需要额外抬升
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
+        // extendBody 下页面内拿不到系统底部内边距，用 HomeShell 传入的高度避让
+        padding: EdgeInsets.only(bottom: widget.bottomGap + 12),
         child: FloatingActionButton(
           onPressed: _addBook,
           child: const Icon(Icons.add),

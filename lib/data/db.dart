@@ -120,56 +120,6 @@ class Db {
     }
   }
 
-  /// 调试用：导入虚拟学习数据（含各 SRS 阶段的到期词），便于调试学习/复习流程。
-  /// 仅在 kDebugMode 下调用；正式版移除 main() 里的调用即可。
-  Future<void> seedDebugData() async {
-    final db = await database;
-    // 每日统计：近 10 天都有学习记录，让统计页图表有数据可看
-    // （按日期主键幂等：已存在的记录不覆盖）
-    final today = DateTime.now();
-    for (var i = 9; i >= 0; i--) {
-      final d = today.subtract(Duration(days: i));
-      final date = d.toIso8601String().substring(0, 10);
-      await db.insert(
-          'daystats',
-          {
-            'date': date,
-            'newCount': 5 - (i % 3),
-            'reviewCount': 8 + (i % 4),
-            'correctCount': 9 + (i % 3),
-            'wrongCount': 2 + (i % 2),
-          },
-          conflictAlgorithm: ConflictAlgorithm.ignore);
-    }
-    final existing = await db.query('books', where: 'name=?', whereArgs: ['调试词书']);
-    if (existing.isNotEmpty) return; // 已导入过，不重复
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final day = 24 * 3600 * 1000;
-    final bookId = await db
-        .insert('books', {'name': '调试词书', 'createdAt': now, 'fixed': 0});
-    // (单词, 释义, box, 到期时间) —— box0 为新词，其余为各阶段到期复习词
-    final words = [
-      ('abandon', 'vt. 离弃, 丢弃；遗弃, 抛弃；放弃', 0, 0),
-      ('balance', 'n. 平衡; 均衡', 0, 0),
-      ('courage', 'n. 勇气; 胆量', 1, now - day),
-      ('detect', 'vt. 察觉, 发现', 2, now - 2 * day),
-      ('enhance', 'vt. 提高, 增强', 3, now - 4 * day),
-      ('forecast', 'n. 预测; 预报', 4, now - 8 * day),
-      ('genuine', 'adj. 真的; 真诚的', 5, now - 16 * day),
-      ('harmony', 'n. 和谐; 融洽', 6, now - 32 * day),
-    ];
-    for (final (term, def, box, due) in words) {
-      await db.insert('words', {
-        'bookId': bookId,
-        'term': term,
-        'definition': def,
-        'createdAt': now,
-        'box': box,
-        'dueAt': due,
-      });
-    }
-  }
-
   Future<void> _ensureDictTable(Database db) async {
     // 旧版纯文本词典表已废弃，由 dict_json（结构化 JSON）替代
     await db.execute('DROP TABLE IF EXISTS dict_entries');
@@ -389,6 +339,17 @@ class Db {
         limit: 1);
     if (rows.isEmpty) return null;
     return rows.first['data'] as String?;
+  }
+
+  /// 前缀联想：按 term 前缀匹配词典词条，最多返回 20 条（小写）。
+  Future<List<String>> suggestDictJson(String prefix) async {
+    final rows = await (await database).query('dict_json',
+        columns: ['term'],
+        where: 'term LIKE ?',
+        whereArgs: ['${prefix.toLowerCase().trim()}%'],
+        orderBy: 'term',
+        limit: 20);
+    return rows.map((r) => r['term'] as String).toList();
   }
 
   // ---------- 备份 ----------

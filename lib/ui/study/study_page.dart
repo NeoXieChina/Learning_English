@@ -11,7 +11,10 @@ import '../widgets/responsive.dart';
 
 /// 学习页：启动即进入。三种模式自由切换：翻卡 / 四选一 / 拼写。
 class StudyPage extends StatefulWidget {
-  const StudyPage({super.key});
+  const StudyPage({super.key, required this.bottomGap});
+
+  /// 悬浮 tab 栏让出的底部高度（由 HomeShell 计算传入）
+  final double bottomGap;
 
   @override
   State<StudyPage> createState() => _StudyPageState();
@@ -22,6 +25,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   int _forwardCount = 0; // 向前（记得）次数：进度条只统计向前
   int? _bookScopeId; // null = 全部词书
   int? _stage; // null = 全部阶段；0-6 对应艾宾浩斯阶段
+  String? _startError; // 启动失败原因，非空时页面显示错误而不是空白
   bool _loading = true;
   int _mode = 0;
   int _bookId = -1;
@@ -59,129 +63,107 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     _start();
   }
 
-  Future<void> _start() async {
-    setState(() => _loading = true);
-    final books = await Db.instance.books();
-    if (books.isEmpty) {
-      setState(() => _loading = false);
-      return;
-    }
-    var bookId = AppState.instance.currentBookId;
-    if (books.every((b) => b.id != bookId)) {
-      bookId = books.first.id!;
-    }
-    _bookId = bookId;
-    _bookName = books.firstWhere((b) => b.id == bookId).name;
-    var session = await buildSession(bookId: _bookScopeId, stage: _stage);
-    // 所选部分没有内容时，询问是否跳到最近的未学完部分
-    if (session == null) {
-      final alt = await _nearestUnfinishedStage();
-      if (alt != null && alt != _stage) {
-        if (!mounted) return;
-        final go = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('所选部分已完成'),
-            content: Text('是否切换到「${_stageNames[alt]}」继续学习？'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('留在当前')),
-              FilledButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: const Text('切换过去')),
-            ],
-          ),
-        );
-        if (go == true) {
-          setState(() => _stage = alt);
-          session = await buildSession(bookId: _bookScopeId, stage: alt);
+  Future<void> _start({bool ignoreLimits = false}) async {
+    setState(() {
+      _loading = true;
+      _startError = null;
+    });
+    try {
+      final books = await Db.instance.books();
+      if (books.isEmpty) {
+        setState(() => _loading = false);
+        return;
+      }
+      var bookId = AppState.instance.currentBookId;
+      if (books.every((b) => b.id != bookId)) {
+        bookId = books.first.id!;
+      }
+      _bookId = bookId;
+      _bookName = books.firstWhere((b) => b.id == bookId).name;
+      var session =
+          await buildSession(bookId: _bookScopeId, stage: _stage, ignoreLimits: ignoreLimits);
+      // 所选部分没有内容时，询问是否跳到最近的未学完部分
+      if (session == null && !ignoreLimits) {
+        final alt = await _nearestUnfinishedStage();
+        if (alt != null && alt != _stage) {
+          if (!mounted) return;
+          final go = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('所选部分已完成'),
+              content: Text('是否切换到「${_stageNames[alt]}」继续学习？'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('留在当前')),
+                FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('切换过去')),
+              ],
+            ),
+          );
+          if (go == true) {
+            setState(() => _stage = alt);
+            session = await buildSession(bookId: _bookScopeId, stage: alt, ignoreLimits: ignoreLimits);
+          }
         }
       }
+      _quizOptions = session == null ? [] : _buildQuiz(session);
+      // 复位翻转动画，避免停在背面状态
+      _flipCtrl
+        ..stop()
+        ..value = 0;
+      setState(() {
+        _session = session;
+        _forwardCount = 0;
+        _loading = false;
+        _flipped = false;
+        _picked = null;
+        _spellRevealed = false;
+        _spellCtrl.clear();
+      });
+    } catch (e) {
+      debugPrint('study _start error: $e');
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _startError = '$e';
+      });
     }
-    _quizOptions = session == null ? [] : _buildQuiz(session);
-    // 复位翻转动画，避免停在背面状态
-    _flipCtrl
-      ..stop()
-      ..value = 0;
-    setState(() {
-      _session = session;
-      _forwardCount = 0;
-      _loading = false;
-      _flipped = false;
-      _picked = null;
-      _spellRevealed = false;
-      _spellCtrl.clear();
-    });
   }
 
-  /// 点词书名：弹出词书列表（含「全部词书」）。
+  /// 点词书名：弹出词书列表切换学习词书。
   Future<void> _pickBook() async {
-    // 固定阶段词书不参与选择（阶段在词书内部）
-    final books =
-        (await Db.instance.books()).where((b) => b.fixed != 1).toList();
+    final books = await Db.instance.books();
     if (!mounted) return;
-    final chosenId = await showModalBottomSheet<int>(
+    final chosen = await showModalBottomSheet<Book>(
       context: context,
       builder: (ctx) => SafeArea(
         child: ListView(
           shrinkWrap: true,
           children: [
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('选择词书'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.all_inclusive),
-              title: const Text('全部词书'),
-              trailing: _bookScopeId == null ? const Icon(Icons.check) : null,
-              onTap: () => Navigator.pop(ctx, -1),
-            ),
+            const Padding(padding: EdgeInsets.all(16), child: Text('选择词书')),
             for (final b in books)
               ListTile(
                 title: Text(b.name),
-                trailing: b.id == _bookScopeId ? const Icon(Icons.check) : null,
-                onTap: () => Navigator.pop(ctx, b.id),
+                trailing: b.id == _bookId ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.pop(ctx, b),
               ),
           ],
         ),
       ),
     );
-    if (chosenId == null) return;
-    if (chosenId == -1) {
+    if (chosen == null || chosen.id == null) return;
+    if (chosen.id == -1) {
       _bookScopeId = null;
       _bookName = '全部词书';
     } else {
-      _bookScopeId = chosenId;
-      AppState.instance.currentBookId = chosenId;
+      _bookScopeId = chosen.id;
+      AppState.instance.currentBookId = chosen.id!;
       await AppState.instance.save();
-      _bookName = books.firstWhere((b) => b.id == chosenId).name;
+      _bookName = chosen.name;
     }
     await _start();
-  }
-
-  /// 找距离当前阶段最近的、还有未学完内容的阶段（环形搜索）。
-  Future<int?> _nearestUnfinishedStage() async {
-    final end = AppState.instance.endOfTodayMs();
-    final due = await Db.instance.dueWordsAll(end);
-    final newWords = await Db.instance.newWordsAll();
-    bool inScope(Word w) => _bookScopeId == null || w.bookId == _bookScopeId;
-    int count(int stage) {
-      if (stage == 0) {
-        return newWords.where(inScope).where((w) => w.box == 0).length;
-      }
-      return due
-          .where(inScope)
-          .where((w) => w.box.clamp(0, 6) == stage)
-          .length;
-    }
-
-    final cur = _stage ?? 0;
-    for (var off = 1; off <= _stageNames.length; off++) {
-      final s = (cur + off) % _stageNames.length;
-      if (count(s) > 0) return s;
-    }
-    return null;
   }
 
   /// 点学习部分：弹出阶段列表（含「全部」）。
@@ -211,6 +193,30 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     await _start();
   }
 
+  /// 找距离当前阶段最近的、还有未学完内容的阶段（环形搜索）。
+  Future<int?> _nearestUnfinishedStage() async {
+    final end = AppState.instance.endOfTodayMs();
+    final due = await Db.instance.dueWordsAll(end);
+    final newWords = await Db.instance.newWordsAll();
+    bool inScope(Word w) => _bookScopeId == null || w.bookId == _bookScopeId;
+    int count(int stage) {
+      if (stage == 0) {
+        return newWords.where(inScope).where((w) => w.box == 0).length;
+      }
+      return due
+          .where(inScope)
+          .where((w) => w.box.clamp(0, 6) == stage)
+          .length;
+    }
+
+    final cur = _stage ?? 0;
+    for (var off = 1; off <= _stageNames.length; off++) {
+      final s = (cur + off) % _stageNames.length;
+      if (count(s) > 0) return s;
+    }
+    return null;
+  }
+
   /// 艾宾浩斯阶段名（下标与单词 box 对应，6 = 长期记忆）。
   static const _stageNames = [
     '新词',
@@ -228,8 +234,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     final pool = all.map((w) => w.term).toSet().toList();
     return List.generate(s.words.length, (i) {
       final correct = s.words[i].term;
-      final distractors =
-          pool.where((t) => t != correct).toList()..shuffle();
+      final distractors = pool.where((t) => t != correct).toList()..shuffle();
       final opts = [correct, ...distractors.take(3)];
       while (opts.length < 4) {
         opts.add('—');
@@ -242,7 +247,11 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   Future<void> _grade(bool correct) async {
     final s = _session!;
     if (!correct) _forwardCount++;
-    await submitReview(s.current, isNew: s.currentIsNew, quality: qualityFromBool(correct));
+    await submitReview(
+      s.current,
+      isNew: s.currentIsNew,
+      quality: qualityFromBool(correct),
+    );
   }
 
   Future<void> _nextCard(int quality) async {
@@ -291,18 +300,35 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          title: const Text('学习'),
-          backgroundColor: Colors.transparent,
-          scrolledUnderElevation: 0,
-        ),
-        body: _body(context),
-      );
+    appBar: AppBar(
+      title: const Text('学习'),
+      backgroundColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+    ),
+    body: _body(context),
+  );
 
   Widget _body(BuildContext context) {
     final theme = Theme.of(context);
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
+    }
+    if (_startError != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('启动出错：$_startError',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: theme.colorScheme.error)),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () => _start(ignoreLimits: _stage != null || _bookScopeId != null),
+              child: const Text('重试'),
+            ),
+          ],
+        ),
+      );
     }
     if (_bookId == -1) {
       return Center(
@@ -315,91 +341,101 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.emoji_events_outlined, size: 64, color: theme.colorScheme.primary),
+            Icon(
+              Icons.emoji_events_outlined,
+              size: 64,
+              color: theme.colorScheme.primary,
+            ),
             const SizedBox(height: 12),
             const Text('今日已完成，休息一下', style: TextStyle(fontSize: 22)),
             const SizedBox(height: 8),
             Text('新词与复习都安排完了，明天见', style: theme.textTheme.bodyMedium),
             const SizedBox(height: 24),
-            // 学完后仍可切换词书继续学习
+            // 学完后仍可切换词书，或重开本轮（不限每日上限）继续练习
             FilledButton.icon(
               onPressed: _pickBook,
               icon: const Icon(Icons.swap_horiz),
               label: const Text('切换词书'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () => _start(ignoreLimits: true),
+              icon: const Icon(Icons.restart_alt),
+              label: const Text('重开本轮（不限上限）'),
             ),
           ],
         ),
       );
     }
 
-    // 底部避让毛玻璃导航栏（extendBody 时高度由 Scaffold 注入）
+    // 底部避让毛玻璃导航栏（高度由 HomeShell 计算传入）
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
+      padding: EdgeInsets.only(bottom: widget.bottomGap),
       child: Column(
       children: [
         // 浏览器式进度条：贴顶通栏细条
         LinearProgressIndicator(
-          value: s.total == 0 ? 0 : _forwardCount / s.total,
-          minHeight: 3,
-          backgroundColor:
-              theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        ),
-        // 词书与进度信息，右侧为模式图标（翻卡/选择/拼写）+ 学习/复习切换
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-          child: Row(
-            children: [
-              // 点词书名弹出词书列表切换
-              GestureDetector(
-                onTap: _pickBook,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_bookName, style: theme.textTheme.bodySmall),
-                    const Icon(Icons.keyboard_arrow_down, size: 16),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '${s.index + 1}/${s.total}  ${_stage == null ? "全部" : _stageNames[_stage!]}',
-                  style: theme.textTheme.bodySmall,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              // 学习部分（阶段）选择
-              GestureDetector(
-                onTap: _pickStage,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.filter_list,
-                        size: 16, color: theme.colorScheme.primary),
-                    const SizedBox(width: 2),
-                    Text(_stage == null ? '全部' : _stageNames[_stage!],
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: theme.colorScheme.primary)),
-                    Icon(Icons.keyboard_arrow_down,
-                        size: 16, color: theme.colorScheme.primary),
-                  ],
-                ),
-              ),
-              _modeIcon(0, Icons.style_outlined, Icons.style, '翻卡'),
-              _modeIcon(1, Icons.rule_outlined, Icons.rule, '选择'),
-              _modeIcon(2, Icons.edit_note, Icons.edit_note, '拼写'),
-            ],
+            value: s.total == 0 ? 0 : _forwardCount / s.total,
+            minHeight: 3,
+            backgroundColor: theme.colorScheme.surfaceContainerHighest
+                .withValues(alpha: 0.5),
           ),
-        ),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: ContentBox(child: _buildBody(theme, s)),
+          // 词书与进度信息，右侧为模式图标（翻卡/选择/拼写）+ 学习/复习切换
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+            child: Row(
+              children: [
+                // 点词书名弹出词书列表切换
+                GestureDetector(
+                  onTap: _pickBook,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_bookName, style: theme.textTheme.bodySmall),
+                      const Icon(Icons.keyboard_arrow_down, size: 16),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${s.index + 1}/${s.total}  ${_stage == null ? "全部" : _stageNames[_stage!]}',
+                    style: theme.textTheme.bodySmall,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                // 学习部分（阶段）选择
+                GestureDetector(
+                  onTap: _pickStage,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.filter_list,
+                          size: 16, color: theme.colorScheme.primary),
+                      const SizedBox(width: 2),
+                      Text(_stage == null ? '全部' : _stageNames[_stage!],
+                          style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: theme.colorScheme.primary)),
+                      Icon(Icons.keyboard_arrow_down,
+                          size: 16, color: theme.colorScheme.primary),
+                    ],
+                  ),
+                ),
+                _modeIcon(0, Icons.style_outlined, Icons.style, '翻卡'),
+                _modeIcon(1, Icons.rule_outlined, Icons.rule, '选择'),
+                _modeIcon(2, Icons.edit_note, Icons.edit_note, '拼写'),
+              ],
+            ),
           ),
-        ),
-      ],
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: ContentBox(child: _buildBody(theme, s)),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -431,6 +467,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   // ---------- 翻卡 ----------
   Widget _flipCard(ThemeData theme, StudySession s) {
     final w = s.current;
+    debugPrint('[study] _flipCard: term=${w.term} box=${w.box}');
     return GestureDetector(
       onTap: _flip,
       // 跟手拖拽 + 松手判定：右滑=记得，左滑=忘了
@@ -494,6 +531,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   }
 
   Widget _buildCard(ThemeData theme, Word w, {required bool flipped}) {
+    debugPrint('[study] _buildCard: term=${w.term} flipped=$flipped');
     return Card(
       // 撑满 Expanded 剩余空间：屏幕高度去掉进度条、导航栏等固定部分
       child: SizedBox.expand(
@@ -502,9 +540,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
           // 释义区滚动 + 自评按钮固定底部
           child: Column(
             children: [
-              Expanded(
-                child: _flipFace(theme, w, flipped: flipped),
-              ),
+              Expanded(child: _flipFace(theme, w, flipped: flipped)),
               // 自评按钮：固定在背面底部，不随内容滚动
               if (flipped)
                 Row(
@@ -513,7 +549,10 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
                     // 四档自评（SM-2 quality：忘了0 模糊1 记得3 简单4）
                     TextButton(
                       style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 8,
+                        ),
                         minimumSize: const Size(0, 40),
                       ),
                       onPressed: () => _nextCard(0),
@@ -521,7 +560,10 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
                     ),
                     FilledButton.tonal(
                       style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
                         minimumSize: const Size(0, 40),
                       ),
                       onPressed: () => _nextCard(1),
@@ -529,7 +571,10 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
                     ),
                     FilledButton(
                       style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
                         minimumSize: const Size(0, 40),
                       ),
                       onPressed: () => _nextCard(3),
@@ -537,7 +582,10 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
                     ),
                     FilledButton(
                       style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
                         minimumSize: const Size(0, 40),
                       ),
                       onPressed: () => _nextCard(4),
@@ -559,7 +607,11 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     final wordBlock = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(w.term, style: theme.textTheme.displayMedium, textAlign: TextAlign.center),
+        Text(
+          w.term,
+          style: theme.textTheme.displayMedium,
+          textAlign: TextAlign.center,
+        ),
         IconButton(
           icon: const Icon(Icons.volume_up),
           onPressed: () => Tts.instance.speak(w.term),
@@ -568,9 +620,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     );
     return Column(
       children: [
-        flipped
-            ? wordBlock
-            : Expanded(child: Center(child: wordBlock)),
+        flipped ? wordBlock : Expanded(child: Center(child: wordBlock)),
         if (flipped) ...[
           const Divider(height: 32),
           // 释义/例句：占满剩余空间，超长时可滚动，短内容时居中
@@ -580,29 +630,44 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(w.definition,
-                        style: theme.textTheme.bodyLarge, textAlign: TextAlign.left),
+                    Text(
+                      w.definition,
+                      style: theme.textTheme.bodyLarge,
+                      textAlign: TextAlign.left,
+                    ),
                     if (w.example.isNotEmpty) ...[
                       const SizedBox(height: 20),
                       // 例句独立分块，与释义区分开
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
                         decoration: BoxDecoration(
-                          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                          color: theme.colorScheme.surfaceContainerHighest
+                              .withValues(alpha: 0.4),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Column(
                           children: [
-                            Text(w.example,
-                                style: theme.textTheme.bodyMedium!
-                                    .copyWith(fontSize: 16, color: theme.colorScheme.onSurface),
-                                textAlign: TextAlign.left),
+                            Text(
+                              w.example,
+                              style: theme.textTheme.bodyMedium!.copyWith(
+                                fontSize: 16,
+                                color: theme.colorScheme.onSurface,
+                              ),
+                              textAlign: TextAlign.left,
+                            ),
                             if (w.exampleCn.isNotEmpty) ...[
                               const SizedBox(height: 6),
-                              Text(w.exampleCn,
-                                  style: theme.textTheme.bodySmall!
-                                      .copyWith(fontSize: 14, color: theme.colorScheme.onSurfaceVariant),
-                                  textAlign: TextAlign.left),
+                              Text(
+                                w.exampleCn,
+                                style: theme.textTheme.bodySmall!.copyWith(
+                                  fontSize: 14,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                                textAlign: TextAlign.left,
+                              ),
                             ],
                           ],
                         ),
@@ -621,6 +686,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   // ---------- 四选一 ----------
   Widget _quiz(ThemeData theme, StudySession s) {
     final w = s.current;
+    debugPrint('[study] _quiz: term=${w.term} picked=$_picked');
     final options = _quizOptions[s.index];
     return Card(
       child: Container(
@@ -634,8 +700,11 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
             // 题目释义：占满剩余空间，超长时可滚动，从顶部开始排
             Expanded(
               child: SingleChildScrollView(
-                child: Text(w.definition,
-                    style: theme.textTheme.bodyLarge, textAlign: TextAlign.left),
+                child: Text(
+                  w.definition,
+                  style: theme.textTheme.bodyLarge,
+                  textAlign: TextAlign.left,
+                ),
               ),
             ),
             const SizedBox(height: 16),
@@ -650,15 +719,19 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
                     backgroundColor: _picked == null
                         ? null
                         : (options[i] == w.term
-                            ? Colors.green.withValues(alpha: 0.25)
-                            : (_picked == i ? Colors.red.withValues(alpha: 0.2) : null)),
+                              ? Colors.green.withValues(alpha: 0.25)
+                              : (_picked == i
+                                    ? Colors.red.withValues(alpha: 0.2)
+                                    : null)),
                   ),
                   onPressed: _picked == null
                       ? () async {
                           setState(() => _picked = i);
                           final ok = options[i] == w.term;
                           await Tts.instance.speak(w.term);
-                          await Future.delayed(const Duration(milliseconds: 900));
+                          await Future.delayed(
+                            const Duration(milliseconds: 900),
+                          );
                           await _grade(ok);
                           s.advance();
                           if (s.done) {
@@ -682,6 +755,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   // ---------- 拼写 ----------
   Widget _spelling(ThemeData theme, StudySession s) {
     final w = s.current;
+    debugPrint('[study] _spelling: term=${w.term}');
     return Card(
       child: Container(
         width: double.infinity,
@@ -692,8 +766,11 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
             Expanded(
               child: Center(
                 child: SingleChildScrollView(
-                  child: Text(w.definition,
-                      style: theme.textTheme.bodyLarge, textAlign: TextAlign.left),
+                  child: Text(
+                    w.definition,
+                    style: theme.textTheme.bodyLarge,
+                    textAlign: TextAlign.left,
+                  ),
                 ),
               ),
             ),
@@ -732,7 +809,13 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
             ),
             const SizedBox(height: 16),
             if (_spellRevealed)
-              Text(w.term, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+              Text(
+                w.term,
+                style: const TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
           ],
         ),
       ),
