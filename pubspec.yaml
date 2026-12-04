@@ -45,11 +45,6 @@ dependencies:
   just_audio: ^0.9.40
   audio_service: ^0.18.15
   flutter_tts: ^4.0.2
-  # Edge 在线神经语音（gitee 镜像，国内访问友好）
-  edge_tts_dart:
-    git:
-      url: https://gitee.com/neoxiechina/edgetts-dart.git
-      ref: main
   # 图表
   fl_chart: ^0.69.0
   flutter_slidable: ^5.2.0

@@ -34,16 +34,6 @@ class _SettingsPageState extends State<SettingsPage>
     _stagger.forward();
   }
 
-  // 可选的界面背景色（默认木白）
-  static final _bgChoices = <(Color, String)>[
-    (Color(0xFFF5F1E8), '木白'),
-    (Color(0xFFFAF3E0), '米黄'),
-    (Color(0xFFF2F2F2), '浅灰'),
-    (Color(0xFFE8F1F4), '淡蓝'),
-    (Color(0xFFEAF3EA), '淡绿'),
-    (Color(0xFFFFFFFF), '纯白'),
-  ];
-
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
@@ -55,7 +45,6 @@ class _SettingsPageState extends State<SettingsPage>
       );
 
   Widget _body(BuildContext context) {
-    final theme = Theme.of(context);
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.of(context).padding.bottom),
       children: [
@@ -100,21 +89,6 @@ class _SettingsPageState extends State<SettingsPage>
                     },
                   ),
                 ),
-                ListTile(
-                  title: const Text('朗读引擎'),
-                  subtitle: const Text('自动=优先系统 TTS，语言不支持时用在线语音'),
-                  trailing: SegmentedButton<TtsEngine>(
-                    segments: const [
-                      ButtonSegment(value: TtsEngine.auto, label: Text('自动')),
-                      ButtonSegment(value: TtsEngine.system, label: Text('系统')),
-                      ButtonSegment(value: TtsEngine.edge, label: Text('Edge')),
-                    ],
-                    selected: {Tts.instance.engine},
-                    onSelectionChanged: (s) {
-                      setState(() => Tts.instance.setEngine(s.first));
-                    },
-                  ),
-                ),
               ]),
             ),
           ]),
@@ -123,53 +97,6 @@ class _SettingsPageState extends State<SettingsPage>
         StaggeredItem(
           controller: _stagger,
           index: 2,
-          child: Column(children: [
-            const TitleView(titleTxt: '界面颜色'),
-            const SizedBox(height: 8),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Wrap(
-                  spacing: 14,
-                  children: [
-                    for (final (colorValue, label) in _bgChoices)
-                      GestureDetector(
-                        onTap: () {
-                          setState(() =>
-                              _state.bgColorValue = colorValue.toARGB32());
-                          _state.save();
-                        },
-                        child: Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: colorValue,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color:
-                                  _state.bgColorValue == colorValue.toARGB32()
-                                      ? theme.colorScheme.primary
-                                      : theme.colorScheme.outlineVariant,
-                              width: _state.bgColorValue ==
-                                      colorValue.toARGB32()
-                                  ? 3
-                                  : 1,
-                            ),
-                          ),
-                          alignment: Alignment.center,
-                          child:
-                              Text(label, style: const TextStyle(fontSize: 11)),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ]),
-        ),
-        StaggeredItem(
-          controller: _stagger,
-          index: 3,
           child: Column(children: [
             const TitleView(titleTxt: '备份'),
             const SizedBox(height: 8),
@@ -192,7 +119,7 @@ class _SettingsPageState extends State<SettingsPage>
         const SizedBox(height: 16),
         StaggeredItem(
           controller: _stagger,
-          index: 4,
+          index: 3,
           child: Column(children: [
             const TitleView(titleTxt: '词典'),
             const SizedBox(height: 8),
@@ -209,7 +136,7 @@ class _SettingsPageState extends State<SettingsPage>
         ),
         StaggeredItem(
           controller: _stagger,
-          index: 5,
+          index: 4,
           child: Column(children: [
             const TitleView(titleTxt: '测试'),
             const SizedBox(height: 8),

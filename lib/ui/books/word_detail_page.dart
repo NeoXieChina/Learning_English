@@ -25,9 +25,12 @@ class WordDetailPage extends StatelessWidget {
 
 /// 单词详情内容（无标题栏）：可全屏使用，也可嵌入宽屏右侧栏。
 class WordDetailView extends StatefulWidget {
-  const WordDetailView({super.key, required this.word});
+  const WordDetailView({super.key, required this.word, this.bleed = false});
 
   final Word word;
+
+  /// 出血模式：内容贴边显示（无水平内边距），供查词页整屏使用。
+  final bool bleed;
 
   @override
   State<WordDetailView> createState() => _WordDetailViewState();
@@ -72,7 +75,10 @@ class _WordDetailViewState extends State<WordDetailView> {
 
     return ListView(
       padding: EdgeInsets.fromLTRB(
-          16, 8, 16, 16 + MediaQuery.paddingOf(context).bottom),
+          widget.bleed ? 0 : 16,
+          8,
+          widget.bleed ? 0 : 16,
+          16 + MediaQuery.paddingOf(context).bottom),
       children: [
         // 标题行：单词 + 朗读按钮（课程详情标题样式）
         Padding(

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'dart:ui' show ImageFilter;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -8,15 +6,14 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'audio/tts.dart';
 import 'controllers/app_state.dart';
 import 'data/db.dart';
 import 'data/dict_json.dart';
 import 'ui/books/books_page.dart';
+import 'ui/dict/dict_page.dart';
+import 'ui/mine/mine_page.dart';
 import 'ui/onboarding/onboarding_page.dart';
 import 'ui/player/player_page.dart';
-import 'ui/settings/settings_page.dart';
-import 'ui/stats/stats_page.dart';
 import 'ui/study/study_page.dart';
 
 void main() async {
@@ -39,8 +36,6 @@ void main() async {
   // 首次启动先显示引导页；之后启动直接进入主界面
   final sp = await SharedPreferences.getInstance();
   final onboarded = sp.getBool('onboardingDone') ?? false;
-  // 恢复朗读引擎选择并检测系统 TTS 语言支持
-  unawaited(Tts.instance.loadEnginePreference());
   runApp(LearnEnglishApp(showOnboarding: !onboarded));
 }
 
@@ -193,11 +188,11 @@ class _HomeShellState extends State<HomeShell> {
   static const _icons = [
     Icons.school_outlined,
     Icons.graphic_eq,
-    Icons.insights_outlined,
+    Icons.search,
     Icons.auto_stories_outlined,
-    Icons.settings_outlined,
+    Icons.person_outline,
   ];
-  static const _labels = ['学习', '朗读', '统计', '词书', '设置'];
+  static const _labels = ['学习', '朗读', '查词', '词书', '我的'];
 
   @override
   Widget build(BuildContext context) {
@@ -206,22 +201,28 @@ class _HomeShellState extends State<HomeShell> {
       StudyPage(),
       // 传入悬浮 tab 栏让出的高度（手势条 + 60 高 + 12 间距），供底部按钮避让
       PlayerPage(bottomGap: MediaQuery.paddingOf(context).bottom + 72),
-      StatsPage(),
+      DictPage(),
       BooksPage(),
-      SettingsPage(),
+      MinePage(),
     ];
+    // 热重载后 _tab 可能残留越界旧值（如曾指向已移除的统计/设置）
+    final tab = _tab.clamp(0, pages.length - 1);
     return Scaffold(
       // 沉浸式：页面内容延伸到底部导航栏后面
       extendBody: true,
-      body: _tab == 1
-          ? pages[_tab]
-          : SafeArea(top: true, bottom: false, child: pages[_tab]),
-      // 悬浮 tab 栏：左右留边、圆角胶囊、带投影，与屏幕底部脱开
+      body: tab == 1
+          ? pages[tab]
+          : SafeArea(top: true, bottom: false, child: pages[tab]),
+      // 悬浮 tab 栏：圆角胶囊、带投影；折叠屏/平板保持与手机一致的胶囊长度
       bottomNavigationBar: Padding(
-        padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.paddingOf(context).bottom + 12),
-        child: DecoratedBox(
+        padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 12),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: SizedBox(
+            width: (MediaQuery.sizeOf(context).width - 144).clamp(0.0, 280.0),
+            child: DecoratedBox(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(30),
             boxShadow: [
               BoxShadow(
                 color: scheme.shadow.withValues(alpha: 0.15),
@@ -232,7 +233,7 @@ class _HomeShellState extends State<HomeShell> {
           ),
           child: ClipRRect(
             // 毛玻璃效果：内容从导航栏后面滚过
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(30),
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
               child: Container(
@@ -251,7 +252,7 @@ class _HomeShellState extends State<HomeShell> {
                               Icon(
                                 _icons[i],
                                 size: 22,
-                                color: i == _tab ? scheme.primary : scheme.onSurfaceVariant,
+                                color: i == tab ? scheme.primary : scheme.onSurfaceVariant,
                               ),
                               const SizedBox(height: 2),
                               Text(
@@ -259,8 +260,8 @@ class _HomeShellState extends State<HomeShell> {
                                 style: TextStyle(
                                   fontSize: 11,
                                   height: 1.0,
-                                  color: i == _tab ? scheme.primary : scheme.onSurfaceVariant,
-                                  fontWeight: i == _tab ? FontWeight.w600 : FontWeight.w400,
+                                  color: i == tab ? scheme.primary : scheme.onSurfaceVariant,
+                                  fontWeight: i == tab ? FontWeight.w600 : FontWeight.w400,
                                 ),
                               ),
                             ],
@@ -271,6 +272,8 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               ),
             ),
+          ),
+        ),
           ),
         ),
       ),
