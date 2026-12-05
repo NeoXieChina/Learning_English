@@ -15,6 +15,13 @@ class DictEntry {
     required this.senses,
     this.derivatives = const [],
     this.extra = const [],
+    this.definition = '',
+    this.collins = 0,
+    this.oxford = 0,
+    this.tag = '',
+    this.bnc = 0,
+    this.frq = 0,
+    this.exchange = '',
   });
 
   final String term;
@@ -22,6 +29,13 @@ class DictEntry {
   final List<DictSense> senses;
   final List<DictDerivative> derivatives; // 同词条内的派生词
   final List<DictExtra> extra; // 冷门标记（YD/DC/CK 等），按 tag 结构化留存
+  final String definition; // 英文释义（每行一个）
+  final int collins; // 柯林斯星级（0-5）
+  final int oxford; // 牛津三千核心词汇
+  final String tag; // 标签（zk/gk/cet4/cet6/ky/toefl/gre，空格分割）
+  final int bnc; // 英国国家语料库词频顺序
+  final int frq; // 当代语料库词频顺序
+  final String exchange; // 时态复数等变换，"/"分割
 
   /// 纯文本释义（按义项拼接），用于 words 表的 definition 字段。
   String get plainDefinition =>
@@ -39,6 +53,13 @@ class DictEntry {
         extra: (j['extra'] as List? ?? [])
             .map((e) => DictExtra.fromJson(e as Map<String, dynamic>))
             .toList(),
+        definition: (j['definition'] as String?) ?? '',
+        collins: (j['collins'] as int?) ?? 0,
+        oxford: (j['oxford'] as int?) ?? 0,
+        tag: (j['tag'] as String?) ?? '',
+        bnc: (j['bnc'] as int?) ?? 0,
+        frq: (j['frq'] as int?) ?? 0,
+        exchange: (j['exchange'] as String?) ?? '',
       );
 }
 

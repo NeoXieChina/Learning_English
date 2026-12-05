@@ -87,36 +87,47 @@ class _WordDetailViewState extends State<WordDetailView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: Text(
-                  w.term,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 28,
-                    letterSpacing: 0.27,
-                    color: theme.colorScheme.onSurface,
+                // 点击单词直接朗读
+                child: GestureDetector(
+                  onTap: () => Tts.instance.speak(w.term),
+                  child: Text(
+                    w.term,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 28,
+                      letterSpacing: 0.27,
+                      color: theme.colorScheme.onSurface,
+                    ),
                   ),
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.volume_up),
-                tooltip: '朗读单词',
-                onPressed: () => Tts.instance.speak(w.term),
+              // 两个喇叭：上下两行排布（美上英下），给单词留出宽度
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _audioButton(context, '美音', Accent.american, w.term),
+                  _audioButton(context, '英音', Accent.british, w.term),
+                ],
               ),
             ],
           ),
         ),
-        // 音标行（课程详情价格行样式）
+        // 音标行（课程详情价格行样式）：点击音标朗读单词
         Padding(
           padding: const EdgeInsets.fromLTRB(2, 0, 16, 8),
-          child: Text(
-            entry == null || entry.phonetic.isEmpty
-                ? '暂无音标'
-                : '/${entry.phonetic}/',
-            style: TextStyle(
-              fontWeight: FontWeight.w200,
-              fontSize: 20,
-              letterSpacing: 0.27,
-              color: theme.colorScheme.onSurfaceVariant,
+          child: GestureDetector(
+            onTap: () => Tts.instance.speak(w.term),
+            child: Text(
+              entry == null || entry.phonetic.isEmpty
+                  ? '暂无音标'
+                  : '/${entry.phonetic}/',
+              style: TextStyle(
+                fontWeight: FontWeight.w200,
+                fontSize: 20,
+                letterSpacing: 0.27,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
         ),
@@ -163,10 +174,19 @@ class _WordDetailViewState extends State<WordDetailView> {
                         ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(senses[i].definition,
-                            style: const TextStyle(fontSize: 16)),
+                        // 点击释义文本直接朗读
+                        child: GestureDetector(
+                          onTap: () =>
+                              Tts.instance.speakCn(senses[i].definition),
+                          child: Text(senses[i].definition,
+                              style: const TextStyle(fontSize: 16)),
+                        ),
                       ),
                       IconButton(
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                            minWidth: 32, minHeight: 32),
+                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.volume_up_outlined, size: 20),
                         tooltip: '朗读释义',
                         onPressed: () =>
@@ -182,27 +202,37 @@ class _WordDetailViewState extends State<WordDetailView> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('${j + 1}. ${senses[i].examples[j].en}',
-                                    style: TextStyle(
-                                        fontSize: 15,
-                                        decoration:
-                                            TextDecoration.underline,
-                                        decorationColor: theme
-                                            .colorScheme
-                                            .onSurfaceVariant)),
-                                if (senses[i].examples[j].cn.isNotEmpty)
-                                  Text(senses[i].examples[j].cn,
+                            // 点击例句直接朗读英文
+                            child: GestureDetector(
+                              onTap: () => Tts.instance
+                                  .speak(senses[i].examples[j].en),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('${j + 1}. ${senses[i].examples[j].en}',
                                       style: TextStyle(
-                                          fontSize: 13,
-                                          color: theme
-                                              .colorScheme.onSurfaceVariant)),
-                              ],
+                                          fontSize: 15,
+                                          decoration:
+                                              TextDecoration.underline,
+                                          decorationColor: theme
+                                              .colorScheme
+                                              .onSurfaceVariant)),
+                                  if (senses[i].examples[j].cn.isNotEmpty)
+                                    Text(senses[i].examples[j].cn,
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant)),
+                                ],
+                              ),
                             ),
                           ),
                           IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                                minWidth: 32, minHeight: 32),
+                            visualDensity: VisualDensity.compact,
                             icon:
                                 const Icon(Icons.volume_up_outlined, size: 20),
                             tooltip: '朗读例句',
@@ -282,6 +312,31 @@ class _WordDetailViewState extends State<WordDetailView> {
             ),
         ],
       ],
+    );
+  }
+
+  /// 喇叭按钮：喇叭图标 + 口音标签，点按切口音并朗读，当前口音高亮。
+  Widget _audioButton(BuildContext context, String label, Accent accent, String term) {
+    final active = Tts.instance.accent == accent;
+    return TextButton.icon(
+      onPressed: () {
+        Tts.instance.setAccent(accent);
+        Tts.instance.speak(term);
+      },
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        minimumSize: Size.zero,
+        foregroundColor: active
+            ? Theme.of(context).colorScheme.primary
+            : Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+      icon: Icon(Icons.volume_up, size: 18),
+      label: Text(
+        label,
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+      ),
     );
   }
 

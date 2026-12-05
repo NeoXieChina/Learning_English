@@ -74,16 +74,28 @@ class _BookDetailPageState extends State<BookDetailPage> {
     // 从内置结构化词典批量补全音标与释义（一次批量查询）
     final entries =
         await StructuredDictionary.instance.lookupMany(words.map((w) => w.term));
+    final missing = <String>[];
     for (final w in words) {
       final e = entries[w.term.toLowerCase()];
-      if (e == null) continue;
+      if (e == null) {
+        missing.add(w.term);
+        continue;
+      }
       final p = e.phonetic;
       if (p.isNotEmpty) _phonetics[w.term] = p;
-      final d =
-          e.senses.map((s) => s.definition).where((t) => t.isNotEmpty).join(';');
+      // 释义带词性：显示时「vt. 放弃; n. 放任」
+      final d = e.senses
+          .map((s) =>
+              s.pos.isNotEmpty ? '${s.pos} ${s.definition}' : s.definition)
+          .where((t) => t.trim().isNotEmpty)
+          .join(';');
       if (d.isNotEmpty) _dictDefs[w.term.toLowerCase()] = d;
     }
     if (!mounted) return;
+    // 输出词典中查不到释义的单词，便于排查数据覆盖
+    if (missing.isNotEmpty) {
+      debugPrint('词典未收录 ${missing.length} 个: ${missing.join(', ')}');
+    }
     setState(() {});
   }
 
@@ -154,14 +166,6 @@ class _BookDetailPageState extends State<BookDetailPage> {
         ),
       ),
     );
-  }
-
-  Future<void> _setCurrent() async {
-    AppState.instance.currentBookId = widget.book.id!;
-    await AppState.instance.save();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('当前学习词书已切换为「${widget.book.name}」')));
   }
 
   /// 手动添加单词到当前词书：释义由内置结构化词典自动补全。
@@ -360,12 +364,6 @@ class _BookDetailPageState extends State<BookDetailPage> {
                 ),
               ]
             : [
-                if (!isCurrent)
-                  TextButton.icon(
-                    onPressed: _setCurrent,
-                    icon: const Icon(Icons.check_circle_outline),
-                    label: const Text('设为当前'),
-                  ),
                 PopupMenuButton<String>(
                   tooltip: '排序',
                   icon: const Icon(Icons.sort_by_alpha),
@@ -696,14 +694,26 @@ class _BookDetailPageState extends State<BookDetailPage> {
           subtitle: _displayMode == 0
               ? null
               : _displayMode == 2
-                  ? (w.definition.isEmpty
-                      ? null
-                      : Text(w.definition,
-                          maxLines: 1, overflow: TextOverflow.ellipsis))
+                  ? (() {
+                      final d =
+                          _dictDefs[w.term.toLowerCase()] ?? w.definition;
+                      return d.isEmpty
+                          ? null
+                          : Text(d,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 14,
+                                  color:
+                                      theme.colorScheme.onSurfaceVariant));
+                    })()
                   : (ph == null
                       ? null
                       : Text('/$ph/',
-                          style: const TextStyle(fontStyle: FontStyle.italic))),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontStyle: FontStyle.italic))),
           trailing: IconButton(
             icon: const Icon(Icons.volume_up_outlined),
             tooltip: '朗读',
