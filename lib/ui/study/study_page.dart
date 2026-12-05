@@ -53,7 +53,11 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   // 防重入：上一次提交/切卡未完成前忽略新的滑动与自评
   bool _advancing = false;
   // 选择题状态
-  List<List<String>> _quizOptions = [];
+  List<_QuizQ?> _quizQs = [];
+  // 选择题出题方向：false 根据释义选单词 / true 根据单词选释义
+  bool _quizTermFirst = false;
+  // 听写模式是否显示释义提示（可通过卡片上的开关切换）
+  bool _spellShowDef = true;
   int? _picked;
   // 拼写状态
   final _spellCtrl = TextEditingController();
@@ -111,15 +115,17 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
           }
         }
       }
-      _quizOptions = session == null ? [] : _buildQuiz(session);
+      _quizQs = session == null ? [] : await _buildQuiz(session);
       // 默认词典释义：批量按需查询（词典已合并进详解，直接用结构化词典）
       final terms = session?.words.map((w) => w.term).toList() ?? const <String>[];
       for (final t in terms) {
         if (_dictDefs.containsKey(t.toLowerCase())) continue;
         final entry = await StructuredDictionary.instance.lookup(t);
+        // 释义带词性：显示时「vt. 放弃; n. 放任」
         final d = entry?.senses
-            .map((s) => s.definition)
-            .where((x) => x.isNotEmpty)
+            .map((s) =>
+                s.pos.isNotEmpty ? '${s.pos} ${s.definition}' : s.definition)
+            .where((x) => x.trim().isNotEmpty)
             .join(';');
         if (d != null && d.isNotEmpty) _dictDefs[t.toLowerCase()] = d;
       }
@@ -242,23 +248,58 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     '长期记忆',
   ];
 
+  /// 切换出题方向后重新生成选择题（保持当前单词序号不变）
+  Future<void> _rebuildQuiz() async {
+    final s = _session;
+    if (s == null) return;
+    setState(() => _quizTermFirst = !_quizTermFirst);
+    _quizQs = await _buildQuiz(s);
+    setState(() {});
+  }
+
   /// 词条释义：优先默认词典内容，回退词库自带释义
   String _defOf(Word w) => _dictDefs[w.term.toLowerCase()] ?? w.definition;
 
-  List<List<String>> _buildQuiz(StudySession s) {
-    // 为每个词条生成 4 个选项（同一词书其它词做干扰项）
-    final all = _session?.words ?? s.words;
-    final pool = all.map((w) => w.term).toSet().toList();
-    return List.generate(s.words.length, (i) {
-      final correct = s.words[i].term;
-      final distractors = pool.where((t) => t != correct).toList()..shuffle();
-      final opts = [correct, ...distractors.take(3)];
+  /// 生成选择题：根据释义选单词 / 根据单词选释义，两种方向随机；
+  /// 干扰项取词典中同首字母的相似词，不足时回退词书内其它词。
+  /// 无释义数据的词条返回 null 占位，页面上提供跳过，保证序号对齐。
+  Future<List<_QuizQ?>> _buildQuiz(StudySession s) async {
+    final qs = <_QuizQ?>[];
+    final pool = s.words.map((w) => w.term).toSet().toList();
+    for (final w in s.words) {
+      final def = _defOf(w);
+      if (def.isEmpty) {
+        debugPrint('[study] quiz 跳过无释义词条: ${w.term}');
+        qs.add(null);
+        continue;
+      }
+      final dirTermFirst = _quizTermFirst; // 出题方向由页签切换控制
+      final correct = dirTermFirst ? def : w.term;
+      // 干扰项：词典相似词（同首字母随机），不足时回退词书内其它词
+      final distract = <String>[];
+      for (final (t, d) in await Db.instance.similarDictEntries(w.term, count: 12)) {
+        distract.add(dirTermFirst ? d : t);
+        if (distract.length >= 3) break;
+      }
+      if (distract.length < 3) {
+        final fallback = pool.where((t) => t != w.term).toList()..shuffle();
+        for (final t in fallback) {
+          distract.add(dirTermFirst ? t : (_dictDefs[t.toLowerCase()] ?? '—'));
+          if (distract.length >= 3) break;
+        }
+      }
+      final opts = <String>[correct];
+      for (final t in distract) {
+        if (t != correct && opts.length < 4) opts.add(t);
+      }
       while (opts.length < 4) {
         opts.add('—');
       }
       opts.shuffle();
-      return opts;
-    });
+      qs.add(_QuizQ(
+          dirTermFirst ? w.term : def, opts, opts.indexOf(correct), dirTermFirst));
+    }
+    return qs;
   }
 
   Future<void> _grade(bool correct) async {
@@ -704,21 +745,55 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   Widget _quiz(ThemeData theme, StudySession s) {
     final w = s.current;
     debugPrint('[study] _quiz: term=${w.term} picked=$_picked');
-    final options = _quizOptions[s.index];
+    // 该词条无释义数据时题目为 null：显示跳过按钮，保证序号对齐
+    final _QuizQ? q =
+        s.index < _quizQs.length ? _quizQs[s.index] : null;
+    if (q == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('该单词暂无选择题数据'),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () {
+                s.advance();
+                if (s.done) {
+                  _start();
+                } else {
+                  setState(() {});
+                }
+              },
+              child: const Text('跳过该单词'),
+            ),
+          ],
+        ),
+      );
+    }
     return Card(
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.all(24),
         child: Column(
           children: [
-            // 提示语：固定在卡片头部，不随释义滚动
-            Text('选出对应的单词', style: theme.textTheme.bodySmall),
-            const SizedBox(height: 8),
-            // 题目释义：占满剩余空间，超长时可滚动，从顶部开始排
+            // 提示语：固定在卡片头部；右侧按钮切换出题方向
+            Row(
+              children: [
+                Text(q.isTermFirst ? '根据单词选释义' : '根据释义选单词',
+                    style: theme.textTheme.bodySmall),
+                const Spacer(),
+                IconButton(
+                  icon: const Icon(Icons.swap_horiz),
+                  tooltip: '切换出题方向',
+                  onPressed: _rebuildQuiz,
+                ),
+              ],
+            ),
+            // 题干：单词或释义，占满剩余空间，超长时可滚动
             Expanded(
               child: SingleChildScrollView(
                 child: Text(
-                  w.definition,
+                  q.prompt,
                   style: theme.textTheme.bodyLarge,
                   textAlign: TextAlign.left,
                 ),
@@ -726,16 +801,16 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
             ),
             const SizedBox(height: 16),
             // 四个选项：固定在卡片底部
-            for (var i = 0; i < options.length; i++) ...[
+            for (var i = 0; i < q.options.length; i++) ...[
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.tonal(
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 16),
-                    textStyle: const TextStyle(fontSize: 20),
+                    textStyle: const TextStyle(fontSize: 16),
                     backgroundColor: _picked == null
                         ? null
-                        : (options[i] == w.term
+                        : (i == q.correct
                               ? Colors.green.withValues(alpha: 0.25)
                               : (_picked == i
                                     ? Colors.red.withValues(alpha: 0.2)
@@ -744,7 +819,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
                   onPressed: _picked == null
                       ? () async {
                           setState(() => _picked = i);
-                          final ok = options[i] == w.term;
+                          final ok = i == q.correct;
                           await Tts.instance.speak(w.term);
                           await Future.delayed(
                             const Duration(milliseconds: 900),
@@ -758,7 +833,7 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
                           }
                         }
                       : null,
-                  child: Text(options[i]),
+                  child: Text(q.options[i]),
                 ),
               ),
               const SizedBox(height: 10),
@@ -779,15 +854,21 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
         padding: const EdgeInsets.all(24),
         child: Column(
           children: [
-            // 题目释义：占满剩余空间，超长时可滚动
+            // 题目释义：可通过开关控制是否显示（听写练习）
             Expanded(
               child: Center(
                 child: SingleChildScrollView(
-                  child: Text(
-                    w.definition,
-                    style: theme.textTheme.bodyLarge,
-                    textAlign: TextAlign.left,
-                  ),
+                  child: _spellShowDef
+                      ? Text(
+                          _defOf(w),
+                          style: theme.textTheme.bodyLarge,
+                          textAlign: TextAlign.left,
+                        )
+                      : Text(
+                          '🔇 听发音，输入单词',
+                          style: theme.textTheme.bodyLarge?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant),
+                        ),
                 ),
               ),
             ),
@@ -819,6 +900,14 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
                   child: const Text('看答案'),
                 ),
                 IconButton(
+                  icon: Icon(_spellShowDef
+                      ? Icons.visibility
+                      : Icons.visibility_off),
+                  tooltip: _spellShowDef ? '隐藏释义' : '显示释义',
+                  onPressed: () =>
+                      setState(() => _spellShowDef = !_spellShowDef),
+                ),
+                IconButton(
                   icon: const Icon(Icons.volume_up),
                   onPressed: () => Tts.instance.speak(w.term),
                 ),
@@ -845,4 +934,14 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
     await _grade(ok);
     await _nextCard(ok ? 4 : 0);
   }
+}
+
+/// 选择题的一道题：题干 + 选项 + 正确项下标。
+/// isTermFirst = true 时题干为单词（根据单词选释义），否则为释义。
+class _QuizQ {
+  const _QuizQ(this.prompt, this.options, this.correct, this.isTermFirst);
+  final String prompt;
+  final List<String> options;
+  final int correct;
+  final bool isTermFirst;
 }

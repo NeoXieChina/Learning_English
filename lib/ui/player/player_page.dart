@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../audio/continuous_player.dart';
 import '../../audio/tts.dart';
 import '../../data/db.dart';
+import '../../data/dict_json.dart';
 import '../../data/models.dart';
 
 /// 连续朗读页面：超大字号显示当前单词、进度显示。
@@ -23,6 +24,9 @@ class PlayerPage extends StatefulWidget {
 
 class _PlayerPageState extends State<PlayerPage> {
   List<Word> _words = [];
+  // 结构化词典补全：音标与带词性的中文释义（term 小写 -> 内容）
+  final Map<String, String> _dictDefs = {};
+  final Map<String, String> _phonetics = {};
   int _index = 0;
   bool _playing = false;
   StreamSubscription<int>? _sub;
@@ -95,6 +99,23 @@ class _PlayerPageState extends State<PlayerPage> {
       _words = words;
       _index = words.isEmpty ? 0 : startIndex.clamp(0, words.length - 1);
     });
+    // 结构化词典批量补全音标与带词性释义
+    final entries =
+        await StructuredDictionary.instance.lookupMany(words.map((w) => w.term));
+    if (!mounted) return;
+    for (final w in words) {
+      final e = entries[w.term.toLowerCase()];
+      if (e == null) continue;
+      if (e.phonetic.isNotEmpty) _phonetics[w.term] = e.phonetic;
+      final d = e.senses
+          .map((s) =>
+              s.pos.isNotEmpty ? '${s.pos} ${s.definition}' : s.definition)
+          .where((t) => t.trim().isNotEmpty)
+          .join(';');
+      if (d.isNotEmpty) _dictDefs[w.term.toLowerCase()] = d;
+    }
+    if (!mounted) return;
+    setState(() {});
   }
 
   @override
@@ -408,31 +429,52 @@ class _PlayerPageState extends State<PlayerPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      // 占满整行宽度再居中，避免被长释义带偏成左对齐
+                      // 单词与音标、释义在所有朗读模式下都显示
+                      // 单词一行显示：过长时自动缩小字号，不折行
                       SizedBox(
                         width: double.infinity,
-                        child: Text(
-                          w?.term ?? '暂无词库',
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            w?.term ?? '暂无词库',
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 64,
+                              fontWeight: FontWeight.bold,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (w != null && (_phonetics[w.term] ?? '').isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          '/${_phonetics[w.term]}/',
                           style: TextStyle(
-                            fontSize: 64,
-                            fontWeight: FontWeight.bold,
-                            color: scheme.onSurface,
+                            fontSize: 18,
+                            color: scheme.onSurfaceVariant,
                           ),
                           textAlign: TextAlign.center,
                         ),
-                      ),
+                      ],
                       const SizedBox(height: 16),
-                      SizedBox(
-                        width: double.infinity,
-                        child: Text(
-                          w?.definition ?? '',
-                          style: TextStyle(
-                            fontSize: 16,
-                            color: scheme.onSurface.withValues(alpha: 0.9),
+                      // 纯英文模式不显示中文；中+英/拼读显示带词性释义
+                      if (ContinuousPlayer.instance.mode != 0)
+                        SizedBox(
+                          width: double.infinity,
+                          child: Text(
+                            (w != null
+                                    ? _dictDefs[w.term.toLowerCase()]
+                                    : null) ??
+                                w?.definition ??
+                                '',
+                            style: TextStyle(
+                              fontSize: 16,
+                              color: scheme.onSurface.withValues(alpha: 0.9),
+                            ),
+                            textAlign: TextAlign.left,
                           ),
-                          textAlign: TextAlign.left,
                         ),
-                      ),
                     ],
                   ),
                 ),

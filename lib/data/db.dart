@@ -374,6 +374,29 @@ class Db {
     return (r.first['c'] as int?) ?? 0;
   }
 
+  /// 相似词干扰项：与 term 同首字母的随机词典词（含中文释义）。
+  /// 返回 (word, 中文释义) 列表。
+  Future<List<(String, String)>> similarDictEntries(String term,
+      {int count = 12}) async {
+    final db = await database;
+    final t = term.toLowerCase().trim();
+    final like = t.isEmpty ? '%' : '${t[0]}%';
+    final rows = await db.rawQuery(
+        'SELECT term, data FROM dict_json WHERE term LIKE ? AND term != ? '
+        'ORDER BY RANDOM() LIMIT ?',
+        [like, t, count]);
+    final out = <(String, String)>[];
+    for (final r in rows) {
+      final o = jsonDecode(r['data'] as String) as Map<String, dynamic>;
+      final senses = (o['senses'] as List? ?? []);
+      final def = senses.isEmpty
+          ? ''
+          : ((senses.first as Map)['definition'] as String?) ?? '';
+      if (def.isNotEmpty) out.add((r['term'] as String, def));
+    }
+    return out;
+  }
+
   /// 查词：返回该词的结构化 JSON 字符串（词性/释义/例句已分开），无则 null。
   Future<String?> lookupDictJson(String term) async {
     final rows = await (await database).query('dict_json',
