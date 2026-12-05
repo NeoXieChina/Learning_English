@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../audio/tts.dart';
+import '../../data/db.dart';
 import '../../data/dict_json.dart';
 import '../../data/models.dart';
 import '../widgets/title_view.dart';
@@ -8,9 +9,55 @@ import '../widgets/title_view.dart';
 /// 单词详情页（参考 design_course 课程详情）：
 /// 标题行 + 信息盒子 + 词典释义/派生词/附注分区，单词与例句均可朗读。
 class WordDetailPage extends StatelessWidget {
-  const WordDetailPage({super.key, required this.word});
+  const WordDetailPage({
+    super.key,
+    required this.word,
+    this.showAddToBook = true,
+  });
 
   final Word word;
+
+  /// 是否显示「加入词书」按钮（从词书进入时不显示，避免重复添加）。
+  final bool showAddToBook;
+
+  /// 弹出词书列表，把当前单词加入所选词书（只存单词，释义由词典提供）。
+  Future<void> _addToBook(BuildContext context) async {
+    final books =
+        (await Db.instance.books()).where((b) => b.fixed == 0).toList();
+    if (!context.mounted) return;
+    if (books.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('还没有可加入的词书，请先在「词书」页新建')));
+      return;
+    }
+    final chosen = await showModalBottomSheet<Book>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('选择要加入的词书'),
+            ),
+            for (final b in books)
+              ListTile(
+                leading: const Icon(Icons.auto_stories_outlined),
+                title: Text(b.name),
+                onTap: () => Navigator.pop(ctx, b),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted || chosen == null || chosen.id == null) return;
+    final ok = await Db.instance.addTermToBook(chosen.id!, word.term);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(ok
+            ? '已将「${word.term}」加入「${chosen.name}」'
+            : '「${chosen.name}」中已有该单词')));
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -18,6 +65,14 @@ class WordDetailPage extends StatelessWidget {
           title: const Text('单词详情'),
           backgroundColor: Colors.transparent,
           scrolledUnderElevation: 0,
+          actions: [
+            if (showAddToBook)
+              IconButton(
+                icon: const Icon(Icons.playlist_add),
+                tooltip: '加入词书',
+                onPressed: () => _addToBook(context),
+              ),
+          ],
         ),
         body: WordDetailView(word: word),
       );

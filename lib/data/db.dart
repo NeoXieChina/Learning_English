@@ -139,6 +139,23 @@ class Db {
 
   // ---------- 词书 ----------
 
+  /// 把单词加入词书（只存单词，释义由词典提供；重复添加返回 false）。
+  Future<bool> addTermToBook(int bookId, String term) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final n = await (await database).insert(
+        'words',
+        {
+          'bookId': bookId,
+          'term': term,
+          'definition': '',
+          'createdAt': now,
+          'box': 0,
+          'dueAt': now,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore);
+    return n > 0;
+  }
+
   Future<List<Book>> books() async {
     final rows = await (await database).query('books', orderBy: 'id');
     return rows.map(Book.fromMap).toList();

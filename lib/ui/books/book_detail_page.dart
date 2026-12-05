@@ -726,7 +726,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
             }
             Navigator.of(context)
                 .push(MaterialPageRoute(
-              builder: (_) => WordDetailPage(word: w),
+              builder: (_) => WordDetailPage(word: w, showAddToBook: false),
             ))
                 .then((_) => _load());
           },
