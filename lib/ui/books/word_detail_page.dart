@@ -4,6 +4,7 @@ import '../../audio/tts.dart';
 import '../../data/db.dart';
 import '../../data/dict_json.dart';
 import '../../data/models.dart';
+import '../../data/online_dict.dart';
 import '../widgets/title_view.dart';
 
 /// 单词详情页（参考 design_course 课程详情）：
@@ -102,8 +103,15 @@ class _WordDetailViewState extends State<WordDetailView> {
   }
 
   Future<void> _load() async {
-    final entry =
-        await StructuredDictionary.instance.lookup(widget.word.term);
+    var entry = await StructuredDictionary.instance.lookup(widget.word.term);
+    // 本地未命中：尝试在线词典补全，成功后重新查本地（已入库）
+    if (entry == null) {
+      final online =
+          await OnlineDictionary.instance.lookupAndStore(widget.word.term);
+      if (online != null && online.isNotEmpty) {
+        entry = await StructuredDictionary.instance.lookup(widget.word.term);
+      }
+    }
     if (!mounted) return;
     setState(() {
       _entry = entry;

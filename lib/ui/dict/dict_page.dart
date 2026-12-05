@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/db.dart';
 import '../../data/dict_json.dart';
 import '../../data/models.dart';
+import '../../data/online_dict.dart';
 import '../books/word_detail_page.dart';
 
 /// 查词：输入即联想（类似搜索引擎推荐），
@@ -148,14 +149,22 @@ class _DictPageState extends State<DictPage> {
     ));
   }
 
-  /// 回车提交：有该单词则进详情页，否则提示未查询到。
+  /// 回车提交：本地词典命中则进详情页；未命中时尝试在线查询补全，
+  /// 在线查到则入库并进详情页，仍查不到才提示未查询到。
   Future<void> _submit(String text) async {
     final q = text.trim();
     if (q.isEmpty) return;
     await StructuredDictionary.instance.ensureLoaded();
-    final entry = await StructuredDictionary.instance.lookup(q);
+    var entry = await StructuredDictionary.instance.lookup(q);
     if (!mounted) return;
     if (entry != null) {
+      await _openDetail(q);
+      return;
+    }
+    // 本地未命中：尝试在线词典补全
+    final online = await OnlineDictionary.instance.lookupAndStore(q);
+    if (!mounted) return;
+    if (online != null && online.isNotEmpty) {
       await _openDetail(q);
       return;
     }

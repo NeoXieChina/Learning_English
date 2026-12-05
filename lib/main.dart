@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart'
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'controllers/app_state.dart';
+import 'data/daily_sentence.dart';
 import 'data/dict_json.dart';
 import 'ui/books/books_page.dart';
 import 'ui/dict/dict_page.dart';
@@ -17,15 +19,19 @@ import 'ui/study/study_page.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 沉浸式：边缘到边缘绘制，系统栏透明；浅色背景下图标用深色
+  // 沉浸式：边缘到边缘绘制，系统栏透明；图标亮度跟随系统深浅色
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+  final darkMode =
+      WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+          Brightness.dark;
+  SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.dark,
-    statusBarBrightness: Brightness.light,
+    statusBarIconBrightness: darkMode ? Brightness.light : Brightness.dark,
+    statusBarBrightness: darkMode ? Brightness.dark : Brightness.light,
     systemNavigationBarColor: Colors.transparent,
     systemNavigationBarDividerColor: Colors.transparent,
-    systemNavigationBarIconBrightness: Brightness.dark,
+    systemNavigationBarIconBrightness:
+        darkMode ? Brightness.light : Brightness.dark,
   ));
   await AppState.instance.load();
   // 首次启动：导入内置词典 + 预置默认词书
@@ -34,6 +40,8 @@ void main() async {
   final sp = await SharedPreferences.getInstance();
   final onboarded = sp.getBool('onboardingDone') ?? false;
   runApp(LearnEnglishApp(showOnboarding: !onboarded));
+  // 每次启动获取一次随机英语句子（我的页底部展示，会话内不变）
+  unawaited(DailySentenceService.instance.load());
 }
 
 class LearnEnglishApp extends StatefulWidget {
@@ -153,17 +161,19 @@ class _LearnEnglishAppState extends State<LearnEnglishApp> {
             : scheme.surfaceContainerHighest.withValues(alpha: 0.4),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
-      // 透明 AppBar 不改变系统栏图标亮度，保持深色
-      appBarTheme: const AppBarTheme(
+      // 透明 AppBar；系统栏图标亮度跟随深浅色主题
+      appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
         elevation: 0,
         systemOverlayStyle: SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
-          statusBarIconBrightness: Brightness.dark,
-          statusBarBrightness: Brightness.light,
+          statusBarIconBrightness:
+              b == Brightness.dark ? Brightness.light : Brightness.dark,
+          statusBarBrightness: b,
           systemNavigationBarColor: Colors.transparent,
           systemNavigationBarDividerColor: Colors.transparent,
-          systemNavigationBarIconBrightness: Brightness.dark,
+          systemNavigationBarIconBrightness:
+              b == Brightness.dark ? Brightness.light : Brightness.dark,
         ),
       ),
     );
@@ -213,7 +223,7 @@ class _HomeShellState extends State<HomeShell> {
       PlayerPage(bottomGap: _bottomInset + 72),
       DictPage(),
       BooksPage(bottomGap: _bottomInset + 72),
-      MinePage(),
+      MinePage(bottomGap: _bottomInset + 72),
     ];
     // 热重载后 _tab 可能残留越界旧值（如曾指向已移除的统计/设置）
     final tab = _tab.clamp(0, pages.length - 1);

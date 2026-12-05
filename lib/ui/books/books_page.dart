@@ -237,10 +237,15 @@ class _BooksPageState extends State<BooksPage>
                   ? Center(
                       child: Text('书架空空如也，点右上角导入或新建',
                           style: theme.textTheme.titleMedium))
-                  : ListView(
-                      padding: EdgeInsets.fromLTRB(
-                          16, 16, 16, 16 + MediaQuery.of(context).padding.bottom),
-                      children: [_shelf(theme)],
+                  : MediaQuery.removePadding(
+                      context: context,
+                      removeBottom: true,
+                      child: SingleChildScrollView(
+                        physics: const ClampingScrollPhysics(),
+                        padding: EdgeInsets.fromLTRB(
+                            16, 16, 16, widget.bottomGap + 16),
+                        child: _shelf(theme),
+                      ),
                     ),
             ),
           ],

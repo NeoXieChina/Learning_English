@@ -7,6 +7,7 @@ import '../../controllers/app_state.dart';
 import '../../data/db.dart';
 import '../../data/dict_json.dart';
 import '../../data/models.dart';
+import '../../data/online_dict.dart';
 import '../../data/srs.dart' show qualityFromBool;
 import '../widgets/responsive.dart';
 
@@ -122,11 +123,15 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
         if (_dictDefs.containsKey(t.toLowerCase())) continue;
         final entry = await StructuredDictionary.instance.lookup(t);
         // 释义带词性：显示时「vt. 放弃; n. 放任」
-        final d = entry?.senses
+        var d = entry?.senses
             .map((s) =>
                 s.pos.isNotEmpty ? '${s.pos} ${s.definition}' : s.definition)
             .where((x) => x.trim().isNotEmpty)
             .join(';');
+        // 本地词典无释义：在线补全并入库，之后本地直接命中
+        if (d == null || d.isEmpty) {
+          d = await OnlineDictionary.instance.lookupAndStore(t);
+        }
         if (d != null && d.isNotEmpty) _dictDefs[t.toLowerCase()] = d;
       }
       // 复位翻转动画，避免停在背面状态
@@ -265,11 +270,12 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
   /// 无释义数据的词条返回 null 占位，页面上提供跳过，保证序号对齐。
   Future<List<_QuizQ?>> _buildQuiz(StudySession s) async {
     final qs = <_QuizQ?>[];
+    final skipped = <String>[];
     final pool = s.words.map((w) => w.term).toSet().toList();
     for (final w in s.words) {
       final def = _defOf(w);
       if (def.isEmpty) {
-        debugPrint('[study] quiz 跳过无释义词条: ${w.term}');
+        skipped.add(w.term);
         qs.add(null);
         continue;
       }
@@ -298,6 +304,9 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
       opts.shuffle();
       qs.add(_QuizQ(
           dirTermFirst ? w.term : def, opts, opts.indexOf(correct), dirTermFirst));
+    }
+    if (skipped.isNotEmpty) {
+      debugPrint('[study] quiz 跳过无释义词条 ${skipped.length} 个: ${skipped.join(', ')}');
     }
     return qs;
   }

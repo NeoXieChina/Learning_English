@@ -48,6 +48,8 @@ dependencies:
   # 图表
   fl_chart: ^0.69.0
   flutter_slidable: ^5.2.0
+  # 网络请求（每日一句）
+  http: ^1.2.0
 
 dev_dependencies:
   flutter_test:

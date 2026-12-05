@@ -391,6 +391,16 @@ class Db {
     return (r.first['c'] as int?) ?? 0;
   }
 
+  /// 写入/更新单条结构化词典（在线补全用）。
+  Future<void> saveDictJsonEntry(String term, String data) async {
+    final db = await database;
+    await db.insert(
+      'dict_json',
+      {'term': term.toLowerCase().trim(), 'data': data},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
   /// 相似词干扰项：与 term 同首字母的随机词典词（含中文释义）。
   /// 返回 (word, 中文释义) 列表。
   Future<List<(String, String)>> similarDictEntries(String term,
