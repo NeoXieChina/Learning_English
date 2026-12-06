@@ -116,7 +116,6 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
           }
         }
       }
-      _quizQs = session == null ? [] : await _buildQuiz(session);
       // 默认词典释义：批量按需查询（词典已合并进详解，直接用结构化词典）
       final terms = session?.words.map((w) => w.term).toList() ?? const <String>[];
       for (final t in terms) {
@@ -134,6 +133,8 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
         }
         if (d != null && d.isNotEmpty) _dictDefs[t.toLowerCase()] = d;
       }
+      // 释义加载完成后再出题，避免词条因缺释义而被判为“暂无选择题数据”
+      _quizQs = session == null ? [] : await _buildQuiz(session);
       // 复位翻转动画，避免停在背面状态
       _flipCtrl
         ..stop()
@@ -281,16 +282,22 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
       }
       final dirTermFirst = _quizTermFirst; // 出题方向由页签切换控制
       final correct = dirTermFirst ? def : w.term;
-      // 干扰项：词典相似词（同首字母随机），不足时回退词书内其它词
+      // 干扰项：优先取词典中同首字母的相似词，不足时回退词书内其它词
       final distract = <String>[];
       for (final (t, d) in await Db.instance.similarDictEntries(w.term, count: 12)) {
-        distract.add(dirTermFirst ? d : t);
+        final opt = dirTermFirst ? d : t;
+        if (opt.isEmpty || opt == correct || distract.contains(opt)) continue;
+        distract.add(opt);
         if (distract.length >= 3) break;
       }
       if (distract.length < 3) {
         final fallback = pool.where((t) => t != w.term).toList()..shuffle();
         for (final t in fallback) {
-          distract.add(dirTermFirst ? t : (_dictDefs[t.toLowerCase()] ?? '—'));
+          final opt = dirTermFirst
+              ? _defOf(s.words.firstWhere((x) => x.term == t))
+              : t;
+          if (opt.isEmpty || opt == correct || distract.contains(opt)) continue;
+          distract.add(opt);
           if (distract.length >= 3) break;
         }
       }
@@ -815,8 +822,14 @@ class _StudyPageState extends State<StudyPage> with TickerProviderStateMixin {
                 width: double.infinity,
                 child: FilledButton.tonal(
                   style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    textStyle: const TextStyle(fontSize: 16),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 16,
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 16,
+                      fontFamily: 'SourceHanSerifCN',
+                    ),
                     backgroundColor: _picked == null
                         ? null
                         : (i == q.correct

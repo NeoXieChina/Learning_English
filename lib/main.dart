@@ -102,14 +102,17 @@ class _LearnEnglishAppState extends State<LearnEnglishApp> {
       onSurface: onSurface,
       onSurfaceVariant: onSurfaceVariant,
     );
-    // fitness_app 交互色：暖琥珀
-    final actionColor =
-        b == Brightness.light ? const Color(0xFFB5651D) : scheme.primary;
+    // fitness_app 交互色：浅色暖琥珀；深色用调暗的赤陶棕，避免按钮刺眼
+    final actionColor = b == Brightness.light
+        ? const Color(0xFFB5651D)
+        : const Color(0xFF8D4E1A);
     return ThemeData(
       colorScheme: adjusted.copyWith(primary: actionColor),
       useMaterial3: true,
-      // 界面背景色统一跟随设置（默认木白）
-      scaffoldBackgroundColor: Color(AppState.instance.bgColorValue),
+      // 浅色模式背景跟随设置（默认木白）；深色模式跟随 scheme 的深色 surface，避免整体偏白
+      scaffoldBackgroundColor: b == Brightness.light
+          ? Color(AppState.instance.bgColorValue)
+          : scheme.surface,
       fontFamily: 'SourceHanSerifCN',
       // 按钮与开关统一 fitness 蓝色系
       switchTheme: SwitchThemeData(
@@ -153,12 +156,12 @@ class _LearnEnglishAppState extends State<LearnEnglishApp> {
                 fontSize: 15, letterSpacing: 0.1, color: onSurfaceVariant),
           ),
       cardTheme: CardThemeData(
-        // fitness_app 风格：白卡 + 柔和投影（浅色）；深色维持半透明
+        // fitness_app 风格：白卡 + 柔和投影（浅色）；深色用不透明的亮一档 surface，保证卡片边界可见
         elevation: b == Brightness.light ? 2 : 0,
         shadowColor: const Color(0xFF3A5160).withValues(alpha: 0.2),
         color: b == Brightness.light
             ? Colors.white
-            : scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+            : scheme.surfaceContainerHigh,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       // 透明 AppBar；系统栏图标亮度跟随深浅色主题
